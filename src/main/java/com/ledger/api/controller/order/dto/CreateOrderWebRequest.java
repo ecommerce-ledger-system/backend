@@ -28,7 +28,7 @@ public record CreateOrderWebRequest(
         @PositiveOrZero(message = "totalAmount는 0 이상이어야 합니다.")
         Long totalAmount,
 
-        @Schema(description = "회원 예치금으로 낼 금액 (원, 기본 0). 지금은 저장만 한다 (잔액 확인·원장 반영 없음)", example = "0")
+        @Schema(description = "회원 예치금으로 낼 금액 (원, 기본 0). 주문할 때 예치금에서 예약하며, 잔액이 모자라면 409", example = "0")
         @PositiveOrZero(message = "depositAmount는 0 이상이어야 합니다.")
         Long depositAmount
 ) {

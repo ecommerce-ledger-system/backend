@@ -51,6 +51,8 @@ public class OrderController {
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "주문됨"),
             @ApiResponse(responseCode = "400", description = "검증 실패, 자기 자신에게 주문, 없는 판매자, X-Member-Id 누락",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class))),
+            @ApiResponse(responseCode = "409", description = "예치금 잔액 부족",
                     content = @Content(schema = @Schema(implementation = ErrorWebResponse.class)))
     })
     @PostMapping
@@ -64,7 +66,7 @@ public class OrderController {
     }
 
     @Operation(summary = "주문 상태 변경",
-            description = "결제·취소·구매확정·반품요청은 구매자, 상품준비·배송·배송완료·반품완료는 판매자")
+            description = "결제·취소·구매확정·반품요청은 구매자, 상품준비·배송·배송완료·반품완료는 판매자. 결제완료·취소·구매확정은 원장에도 같은 트랜잭션으로 기록한다")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "변경됨"),
             @ApiResponse(responseCode = "400", description = "검증 실패, 없는 상태 이름, X-Member-Id 누락",

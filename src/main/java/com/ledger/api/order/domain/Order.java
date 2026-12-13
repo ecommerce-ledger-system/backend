@@ -10,7 +10,7 @@ import java.util.Optional;
  * <p>프레임워크/영속성 기술에 대한 의존이 없다. 영속성 매핑은 어댑터 쪽의 {@code OrderJpaEntity} 가 맡는다.
  *
  * <p>금액 관계: 저장 금액(totalAmount) = 예치금(depositAmount) + 결제 금액(paymentAmount) = amount + fee.
- * 수수료는 {@link FeePolicy} 를 따른다. 예치금은 지금은 저장만 한다 (잔액 확인·원장 반영 없음).
+ * 수수료는 {@link FeePolicy} 를 따른다. 예치금 잔액 확인과 원장 기록은 주문 유스케이스가 원장(ledger)과 함께 한다.
  */
 public class Order {
 

@@ -1,8 +1,13 @@
 package com.ledger.api.usecase.order;
 
 import com.ledger.api.common.exception.InvalidInputException;
+import com.ledger.api.ledger.application.LedgerPostCommand;
+import com.ledger.api.ledger.application.LedgerService;
+import com.ledger.api.ledger.domain.LedgerEventType;
 import com.ledger.api.member.application.MemberService;
 import com.ledger.api.order.application.OrderService;
+import com.ledger.api.order.application.OrderStatusChange;
+import com.ledger.api.order.domain.OrderHistory;
 import com.ledger.api.order.domain.Order;
 import com.ledger.api.order.domain.OrderStatus;
 import com.ledger.api.order.domain.PayMethod;
@@ -15,6 +20,7 @@ import com.ledger.api.usecase.order.impl.CreateOrderUseCaseImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
 
@@ -23,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -36,11 +43,13 @@ class OrderUseCaseTest {
 
     private MemberService memberService;
     private OrderService orderService;
+    private LedgerService ledgerService;
 
     @BeforeEach
     void setUp() {
         memberService = mock(MemberService.class);
         orderService = mock(OrderService.class);
+        ledgerService = mock(LedgerService.class);
     }
 
     private static Order sample(OrderStatus status) {
@@ -48,12 +57,12 @@ class OrderUseCaseTest {
     }
 
     @Test
-    @DisplayName("판매자가 회원이면 주문을 만들고 금액을 모두 내보낸다")
+    @DisplayName("판매자가 회원이면 주문을 만들고, 예치금을 예약하고, 금액을 모두 내보낸다")
     void create() {
         when(memberService.exists(2L)).thenReturn(true);
         when(orderService.create(1L, 2L, PayMethod.CARD, 7000, 3000)).thenReturn(sample(OrderStatus.CREATED));
 
-        OrderAppResponse response = new CreateOrderUseCaseImpl(memberService, orderService)
+        OrderAppResponse response = new CreateOrderUseCaseImpl(memberService, orderService, ledgerService)
                 .create(new CreateOrderAppRequest(1L, 2L, "CARD", 7000, 3000));
 
         assertThat(response.no()).isEqualTo(10L);
@@ -61,6 +70,12 @@ class OrderUseCaseTest {
         assertThat(response.totalAmount()).isEqualTo(10000);
         assertThat(response.paymentAmount()).isEqualTo(7000);
         assertThat(response.status()).isEqualTo("CREATED");
+        ArgumentCaptor<LedgerPostCommand> posted = ArgumentCaptor.forClass(LedgerPostCommand.class);
+        verify(ledgerService).post(posted.capture());
+        assertThat(posted.getValue().eventType()).isEqualTo(LedgerEventType.DEPOSIT_RESERVED);
+        assertThat(posted.getValue().eventId()).isEqualTo("order:10");
+        assertThat(posted.getValue().input().amount()).isEqualTo(3000);
+        assertThat(posted.getValue().input().buyerId()).isEqualTo(1L);
     }
 
     @Test
@@ -68,29 +83,38 @@ class OrderUseCaseTest {
     void sellerNotFound() {
         when(memberService.exists(2L)).thenReturn(false);
 
-        assertThatThrownBy(() -> new CreateOrderUseCaseImpl(memberService, orderService)
+        assertThatThrownBy(() -> new CreateOrderUseCaseImpl(memberService, orderService, ledgerService)
                 .create(new CreateOrderAppRequest(1L, 2L, "CARD", 7000, 0)))
                 .isInstanceOf(SellerNotFoundException.class);
-        verifyNoInteractions(orderService);
+        verifyNoInteractions(orderService, ledgerService);
     }
 
     @Test
     @DisplayName("없는 결제수단 이름이면 회원 확인도 하지 않는다")
     void unknownPayMethod() {
-        assertThatThrownBy(() -> new CreateOrderUseCaseImpl(memberService, orderService)
+        assertThatThrownBy(() -> new CreateOrderUseCaseImpl(memberService, orderService, ledgerService)
                 .create(new CreateOrderAppRequest(1L, 2L, "CASH", 7000, 0)))
                 .isInstanceOf(InvalidInputException.class);
         verify(memberService, never()).exists(anyLong());
     }
 
     @Test
-    @DisplayName("상태 이름을 해석해 도메인 서비스에 넘긴다")
+    @DisplayName("상태 이름을 해석해 도메인 서비스에 넘기고, 결제완료를 원장에 기록한다")
     void changeStatus() {
-        when(orderService.changeStatus(10L, 1L, OrderStatus.PAID, "결제")).thenReturn(sample(OrderStatus.PAID));
+        OrderHistory history = OrderHistory.reconstitute(5L, 10L, OrderStatus.CREATED, OrderStatus.PAID, 1L, "결제", NOW);
+        when(orderService.changeStatus(10L, 1L, OrderStatus.PAID, "결제"))
+                .thenReturn(new OrderStatusChange(sample(OrderStatus.PAID), OrderStatus.CREATED, history));
 
-        OrderAppResponse response = new ChangeOrderStatusUseCaseImpl(orderService)
+        OrderAppResponse response = new ChangeOrderStatusUseCaseImpl(orderService, ledgerService)
                 .changeStatus(new ChangeOrderStatusAppRequest(10L, 1L, "PAID", "결제"));
 
         assertThat(response.status()).isEqualTo("PAID");
+        ArgumentCaptor<LedgerPostCommand> posted = ArgumentCaptor.forClass(LedgerPostCommand.class);
+        verify(ledgerService, times(2)).post(posted.capture());
+        assertThat(posted.getAllValues())
+                .extracting(LedgerPostCommand::eventType, c -> c.input().amount(), LedgerPostCommand::eventId)
+                .containsExactly(
+                        org.assertj.core.groups.Tuple.tuple(LedgerEventType.CREDIT_CARD_PAYMENT_COMPLETED, 7000L, "order_history:5"),
+                        org.assertj.core.groups.Tuple.tuple(LedgerEventType.DEPOSIT_PAYMENT_COMPLETED, 3000L, "order_history:5"));
     }
 }

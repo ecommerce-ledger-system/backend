@@ -67,7 +67,11 @@ class OrderServiceTest {
     void changeStatus() {
         long no = service.create(BUYER, SELLER, PayMethod.CARD, 10000, 0).getNo();
 
-        Order changed = service.changeStatus(no, BUYER, OrderStatus.PAID, "결제");
+        OrderStatusChange change = service.changeStatus(no, BUYER, OrderStatus.PAID, "결제");
+        Order changed = change.order();
+
+        assertThat(change.from()).isEqualTo(OrderStatus.CREATED);
+        assertThat(change.history().getToStatus()).isEqualTo(OrderStatus.PAID);
 
         assertThat(changed.getStatus()).isEqualTo(OrderStatus.PAID);
         assertThat(orders.findById(no)).get().extracting(Order::getStatus).isEqualTo(OrderStatus.PAID);

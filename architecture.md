@@ -61,10 +61,13 @@ com.ledger.api
 │   ├── member/
 │   │   ├── MemberController.java          유스케이스 인터페이스에만 의존
 │   │   └── dto/                           JoinMemberWebRequest, JoinMemberWebResponse, MemberWebResponse
-│   └── order/
-│       ├── OrderController.java           주문 생성·상태 변경 (X-Member-Id 헤더)
-│       ├── AdminOrderController.java      전체 주문·전체 이력 조회
-│       └── dto/                           CreateOrder~, ChangeOrderStatus~, OrderStatus~, Order~, OrderHistory~
+│   ├── order/
+│   │   ├── OrderController.java           주문 생성·상태 변경 (X-Member-Id 헤더)
+│   │   ├── AdminOrderController.java      전체 주문·전체 이력 조회
+│   │   └── dto/                           CreateOrder~, ChangeOrderStatus~, OrderStatus~, Order~, OrderHistory~
+│   └── ledger/
+│       ├── LedgerController.java          거래 목록·기록, 시산표, 계정, 계정별 원장
+│       └── dto/                           PostLedgerTransaction~, LedgerTransaction~, LedgerEntry~, LedgerAccount~, AccountEntry~
 │
 ├── usecase/                               ← 유스케이스 계층 (도메인별 하위 패키지)
 │   ├── member/
@@ -72,12 +75,18 @@ com.ledger.api
 │   │   ├── ReadMemberUseCase.java         readAll(PageQuery) / readById(Long)
 │   │   ├── dto/                           JoinMemberAppRequest, MemberAppResponse
 │   │   └── impl/                          ★ 트랜잭션 경계가 이 계층에 있다
-│   └── order/
-│       ├── CreateOrderUseCase.java        판매자 확인(Member) + 주문 생성(Order) 조율
-│       ├── ChangeOrderStatusUseCase.java
-│       ├── ReadOrderUseCase.java          readAll / readAllHistories (관리자용)
-│       ├── dto/                           CreateOrderAppRequest, ChangeOrderStatusAppRequest,
-│       │                                  OrderAppResponse, OrderHistoryAppResponse
+│   ├── order/
+│   │   ├── CreateOrderUseCase.java        판매자 확인(Member) + 주문 생성(Order) + 예치금 예약(Ledger) 조율
+│   │   ├── ChangeOrderStatusUseCase.java  상태 변경(Order) + 원장 기록(Ledger) 조율
+│   │   ├── ReadOrderUseCase.java          readAll / readAllHistories (관리자용)
+│   │   ├── dto/                           CreateOrderAppRequest, ChangeOrderStatusAppRequest,
+│   │   │                                  OrderAppResponse, OrderHistoryAppResponse
+│   │   ├── ledger/OrderLedgerPostings.java 주문 이벤트 → 원장 기록 요청 (어느 상태에 어떤 분개)
+│   │   └── impl/
+│   └── ledger/
+│       ├── PostLedgerTransactionUseCase.java  예치금 충전·결산 정리 분개 (충전은 회원 확인)
+│       ├── ReadLedgerUseCase.java         거래 목록, 시산표, 계정, 계정별 원장
+│       ├── dto/
 │       └── impl/
 │
 ├── member/                                ← Member 도메인 (헥사고날)
@@ -108,6 +117,18 @@ com.ledger.api
 │   │   └── port/out/                      OrderRepositoryPort, OrderHistoryRepositoryPort
 │   └── adapter/out/persistence/           orders(@Version), order_histories JPA 구현
 │
+├── ledger/                                ← Ledger 도메인 (헥사고날)
+│   ├── domain/
+│   │   ├── LedgerEventType.java           이벤트 13종과 분개 규칙 (차변 합 = 대변 합), API 로 받는 이벤트 표시
+│   │   ├── SystemAccount.java / AdjustmentType.java  시스템 계정과목 16개, 결산 정리 분개 종류
+│   │   ├── LedgerTransaction.java / LedgerEntry.java  거래와 분개 (INSERT 전용), 계정별 전기 금액
+│   │   ├── LedgerAccount.java / LedgerBalance.java    계정, 잔액 (회원 예치금은 0 아래로 못 내려감)
+│   │   └── *Exception.java                400 / 404 / 409 / 500 으로 번역되는 업무 예외
+│   ├── application/
+│   │   ├── LedgerService.java             기록·전기·조회 (MANDATORY), 회원 계정 확보
+│   │   └── port/out/                      LedgerAccountRepositoryPort, LedgerTransactionRepositoryPort
+│   └── adapter/out/persistence/           4개 테이블 JPA 구현, 잔액 쓰기 잠금, SystemAccountInitializer
+│
 ├── common/                                ← 도메인에 종속되지 않는 공통 기반
 │   ├── exception/
 │   │   ├── BusinessException.java         모든 업무 예외의 최상위 (abstract)
@@ -126,7 +147,7 @@ com.ledger.api
     └── OpenApiConfig.java                 OpenAPI 문서 메타데이터
 ```
 
-도메인이 둘이 되면서 `usecase/`와 `controller/`를 도메인별 하위 패키지로 나눴다. 여러 도메인이 함께 쓰는 웹 DTO(`PageWebResponse`, `ErrorWebResponse`)만 `controller/dto/`에 남는다.
+도메인이 여럿이 되면서 `usecase/`와 `controller/`를 도메인별 하위 패키지로 나눴다. 여러 도메인이 함께 쓰는 웹 DTO(`PageWebResponse`, `ErrorWebResponse`)만 `controller/dto/`에 남는다.
 
 ---
 
@@ -166,6 +187,13 @@ HTTP를 유스케이스 호출로 번역하는 일만 한다.
 - `domain/Order` — 금액 불변식(결제 금액·예치금 0 이상, 합 1원 이상, 자기 주문 금지)을 생성 시 검사하고, 수수료는 `FeePolicy`로 계산한다. `changeStatus(to, memberId, now)`가 요청한 회원이 구매자인지 판매자인지 가리고, `OrderStatus`의 전이표에 따라 그 입장에서 할 수 있는 전이인지 확인한다.
 - `application/OrderService` — 주문과 변경 이력을 **항상 함께** 기록한다. `MANDATORY`라 둘이 한 트랜잭션에 묶인다.
 - `adapter/out/persistence` — `orders`는 `@Version`으로 낙관적 락을 건다. 상태 변경을 저장할 때 즉시 flush해서 버전 충돌을 그 자리에서 `OrderConcurrentModificationException`(409)으로 바꾼다.
+
+### ledger/ — 도메인
+
+- `domain/LedgerEventType` — 업무 이벤트마다 분개 규칙을 갖는다. 계정과 차변·대변은 원장이 정하고, 부르는 쪽은 금액·회원 같은 값(`PostingInput`)만 넘긴다. `LedgerTransaction.postingsOf`가 입력을 검사하고 차변 합 = 대변 합을 확인한다.
+- `domain/LedgerBalance.post` — 정상 잔액 방향 기준으로 잔액을 더한다. 회원 계정(회원 예치금)이 0 아래로 내려가면 `InsufficientDepositException`(409)을 던지고 바꾸지 않는다.
+- `application/LedgerService` — 같은 (eventType, eventId)가 있으면 기존 거래를 돌려준다(멱등). 없으면 거래·분개를 INSERT하고, 계정별로 합친 금액을 **account id 오름차순으로 잔액을 쓰기 잠금하며** 전기한다. 같은 순서로 잠그므로 동시 전기끼리 교착하지 않는다.
+- `adapter/out/persistence` — `ledger_balances`를 `PESSIMISTIC_WRITE`로 읽는다. 유일 제약 위반(같은 이벤트·같은 회원 계정의 동시 기록)과 잠금 대기 실패는 `LedgerConcurrentModificationException`(409)으로 바꾼다. `SystemAccountInitializer`가 기동할 때 시스템 계정과 잔액 행을 없는 것만 채운다.
 
 ### common/ — 공통 기반
 
@@ -258,6 +286,10 @@ public class JoinMemberUseCaseImpl implements JoinMemberUseCase {
 ```
 
 도메인 간 흐름은 전부 `usecase/impl/` 한 곳에 모이므로, "무엇이 무엇을 부르는지"를 그 디렉터리만 읽으면 파악할 수 있다.
+
+실제 예: 가입(`JoinMemberUseCaseImpl`)은 회원과 회원 예치금 계정을, 주문 생성(`CreateOrderUseCaseImpl`)은 주문과 예치금 예약을, 상태 변경(`ChangeOrderStatusUseCaseImpl`)은 주문·이력과 원장 기록을 한 트랜잭션에서 만든다. 어느 주문 이벤트에 어떤 원장 이벤트를 기록할지는 `usecase/order/ledger/OrderLedgerPostings`에 모여 있다. Order 도메인도 Ledger 도메인도 서로를 모른다.
+
+order-api·ledger-api가 HTTP로 나뉘어 있던 때는 상태 변경을 커밋한 **뒤** 원장에 기록하고 실패하면 로그만 남겼다(주문은 바뀌었는데 원장에 없는 상태가 생길 수 있었다). 한 프로세스가 된 지금은 원장 기록이 실패하면(예치금 부족 등) 주문 변경도 롤백된다.
 
 ### 규칙 2 — 트랜잭션 경계는 유스케이스 구현체에 있다
 
@@ -395,7 +427,7 @@ create table orders (
     pay_method varchar(30) not null,
     amount bigint not null,                         -- 수수료를 뺀 금액
     fee bigint not null,
-    deposit_amount bigint not null,                 -- 예치금 사용 금액 (저장만)
+    deposit_amount bigint not null,                 -- 예치금 사용 금액 (주문할 때 원장에 예약)
     status varchar(30) not null,
     version bigint not null,                        -- 낙관적 락
     created_at timestamp(6) with time zone not null,
@@ -416,6 +448,52 @@ create table order_histories (
 create index ix_order_histories_order on order_histories (order_no, id)
 ```
 
+```sql
+create table ledger_accounts (                      -- 계정과목. 시스템 계정 16개 + 회원 계정(회원당 하나)
+    account_id bigint generated by default as identity,
+    account_code varchar(100) not null,             -- 시스템 1100…5200, 회원 10000 + 회원 id
+    account_name varchar(100) not null,
+    account_type varchar(20) not null,              -- ASSET / LIABILITY / EQUITY / REVENUE / EXPENSE
+    normal_balance varchar(6) not null,             -- DEBIT / CREDIT
+    currency varchar(3) not null,
+    owner_type varchar(20), owner_id bigint,        -- 회원 계정이면 MEMBER, 회원 id
+    created_at timestamp(6) with time zone not null,
+    primary key (account_id),
+    constraint uk_ledger_accounts_code unique (account_code),
+    constraint uk_ledger_accounts_owner unique (owner_type, owner_id)
+)
+
+create table ledger_transactions (                  -- 원장 거래 (INSERT 전용)
+    transaction_id bigint generated by default as identity,
+    event_type varchar(50) not null, event_id varchar(100) not null,
+    reference_id varchar(100) not null,             -- order:1, member:3, adjustment:ACCRUED_EXPENSE
+    effective_at timestamp(6) with time zone not null,
+    recorded_at timestamp(6) with time zone not null,
+    memo varchar(200),
+    primary key (transaction_id),
+    constraint uk_ledger_transactions_event unique (event_type, event_id)   -- 멱등
+)
+
+create table ledger_entries (                       -- 분개 (INSERT 전용)
+    entry_id bigint generated by default as identity,
+    transaction_id bigint not null, account_id bigint not null,
+    direction varchar(6) not null, amount bigint not null,
+    created_at timestamp(6) with time zone not null,
+    primary key (entry_id)
+)
+
+create table ledger_balances (                      -- 계정별 잔액 (전기 때 쓰기 잠금 후 갱신)
+    account_id bigint not null,
+    debit_total bigint not null, credit_total bigint not null,
+    balance bigint not null,                        -- 정상 잔액 방향 기준
+    version bigint not null,                        -- 잔액이 바뀐 횟수
+    updated_at timestamp(6) with time zone not null,
+    primary key (account_id)
+)
+```
+
+ledger-api의 Flyway 마이그레이션(V1~V7)은 옮기지 않았다. 스키마는 `ddl-auto`가, 시스템 계정 기준 데이터는 `SystemAccountInitializer`가 만든다. 기존 회원은 계정이 없다가 처음 쓸 때(충전, 예치금 주문, 판매 대금 적립) 만들어진다.
+
 order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금 범위)과 외래 키는 `ddl-auto`로 만들 수 없어 도메인 불변식이 대신 지킨다. 구매자·판매자·상태별 조회 API를 옮기지 않았으므로 그 인덱스도 없다.
 
 `http://localhost:8080/h2-console`에서 `jdbc:h2:file:./data/ledger`로 접속해 데이터를 직접 볼 수 있다.
@@ -424,7 +502,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 ## 10. 테스트 전략
 
-계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 118건.**
+계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 157건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
@@ -433,14 +511,19 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `order/domain/OrderTest` | 12 | 없음 (순수 자바) | 금액 불변식, 상태 변경 주체 |
 | `order/domain/OrderStatusTest` | 21 | 없음 (순수 자바) | 전이표, 이름 해석 |
 | `order/domain/FeePolicyTest` | 9 | 없음 (순수 자바) | 10% 버림, 넘침 |
-| `usecase/member/MemberUseCaseTest` | 2 | 없음 (Mockito) | 구현체 → 서비스 위임, AppResponse 변환 |
-| `usecase/order/OrderUseCaseTest` | 4 | 없음 (Mockito) | 판매자 확인 조율, 이름 해석 |
+| `ledger/domain/LedgerEventTypeTest` | 21 | 없음 (순수 자바) | 13종 분개 균형, 이벤트별 입력·계정, 전기 순서 |
+| `ledger/domain/LedgerBalanceTest` | 5 | 없음 (순수 자바) | 정상 잔액 방향, 회원 예치금 음수 금지 |
+| `usecase/member/MemberUseCaseTest` | 2 | 없음 (Mockito) | 회원·예치금 계정 함께 생성, AppResponse 변환 |
+| `usecase/order/OrderUseCaseTest` | 4 | 없음 (Mockito) | 판매자 확인·예치금 예약·원장 기록 조율, 이름 해석 |
 | `member/application/MemberServiceTest` | 4 | 없음 (포트 가짜 구현) | 가입·중복·조회·페이징 |
 | `order/application/OrderServiceTest` | 4 | 없음 (포트 가짜 구현) | 주문·이력 함께 기록, 정렬 |
 | `usecase/member/TransactionBoundaryTest` | 4 | 스프링 + H2 | 트랜잭션 경계와 롤백 |
 | `usecase/order/OrderTransactionBoundaryTest` | 6 | 스프링 + H2 | 주문·이력 함께 롤백, 동시 변경 충돌 |
 | `controller/member/MemberControllerTest` | 7 | 스프링 + H2 | 전 구간 통합 (201/409/400/404, 페이징) |
-| `controller/order/OrderControllerTest` | 16 | 스프링 + H2 | 전 구간 통합 (201/400/403/404/409, dashboard 응답 모양) |
+| `controller/order/OrderControllerTest` | 17 | 스프링 + H2 | 전 구간 통합 (201/400/403/404/409, 예치금 부족 롤백, dashboard 응답 모양) |
+| `controller/order/OrderLedgerIntegrationTest` | 5 | 스프링 + H2 | 주문 흐름별 원장 이벤트와 잔액 (구매확정, 결제 전·후 취소) |
+| `controller/ledger/LedgerControllerTest` | 6 | 스프링 + H2 | 충전, 멱등, 거절되는 이벤트, 시산표 수정 전·후, 계정별 원장 |
+| `usecase/ledger/LedgerConcurrencyTest` | 1 | 스프링 + H2 | 같은 예치금으로 동시 주문해도 잔액보다 많이 빠지지 않음 |
 | `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
 | `LedgerApiApplicationTests` | 1 | 스프링 | 컨텍스트 로딩 |
 
@@ -475,7 +558,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 **유스케이스 계층을 따로 두었다.**
 → 얻은 것: 여러 도메인에 걸친 흐름(예: 가입 시 원장 계정 생성)을 조율할 자리가 생겼다.
-→ 내준 것: 도메인이 하나뿐인 지금은 구현체가 위임만 하는 얇은 층이다.
+→ 내준 것: 조회처럼 도메인이 하나뿐인 흐름에서는 구현체가 위임만 하는 얇은 층이다.
 
 **경계마다 DTO를 따로 두었다.**
 → 얻은 것: 도메인 필드가 바뀌어도 API 응답이 함께 흔들리지 않는다.
@@ -489,6 +572,14 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 → 얻은 것: 여러 도메인 서비스를 호출해도 한 트랜잭션으로 묶이고, 경계 누락이 예외로 드러난다.
 → 내준 것: 도메인 서비스를 트랜잭션 없이 단독 호출할 수 없다.
 
+**주문과 원장을 같은 트랜잭션으로 묶었다.** (order-api는 커밋 뒤 HTTP로 기록했다)
+→ 얻은 것: 주문은 바뀌었는데 원장에는 없는 상태가 생기지 않는다. 예치금 부족이 주문 생성 실패로 바로 이어진다.
+→ 내준 것: 원장이 느려지거나 실패하면 주문도 함께 실패한다. 원장을 다시 다른 서비스로 떼어 내려면 아웃박스 같은 장치가 필요하다.
+
+**잔액은 행 잠금으로 줄을 세운다.** (ledger-api는 조건부 `UPDATE … FROM` 한 문장이었다)
+→ 얻은 것: H2와 JPA만으로 같은 보장을 하고, 예치금 부족 판단이 도메인(`LedgerBalance.post`)에 있다.
+→ 내준 것: 같은 계정(특히 주문결제보관금 2100)을 쓰는 기록이 직렬화된다. H2 잠금 대기가 길어지면 409가 난다.
+
 **`size` 범위 초과를 잘라내지 않고 400으로 돌려준다.** (member-api는 잘라냈다)
 → 얻은 것: 호출자가 요청한 것과 다른 결과를 조용히 받지 않는다. 템플릿 전체 규칙과 일관된다.
 → 내준 것: member-api의 동작에 기대던 클라이언트는 `size`를 100 이하로 보내야 한다.
@@ -499,8 +590,9 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 - 인증/인가 (요구사항상 제외)
 - DB 마이그레이션 도구 (`ddl-auto: update`에 의존 중)
-- 가입 후 원장(ledger) 계정 생성 연동 — member-api에는 있었으나 옮기지 않았다
-- 주문의 원장 연동 — order-api의 예치금 예약(주문 생성 시)과 결제완료·취소·구매확정 원장 기록(상태 변경 커밋 뒤)을 옮기지 않았다. `depositAmount`는 저장만 한다
+- 예치금 출금(회원 예치금 → 은행 계좌)과 충전 취소 — ledger-api에도 없었다. 지금은 예치금이 쌓이기만 한다
+- 원장 조회 중 dashboard가 쓰지 않는 것 — 거래 단건(`GET /ledger/transactions/{id}`), 전체 계정 목록(`GET /ledger/accounts`)
+- 원장 메트릭 — ledger-api의 기록 수·금액·중복 수 카운터
 - 주문 조회 중 dashboard가 쓰지 않는 것 — 내 주문 목록(`?as=BUYER|SELLER`), 주문 상세, 주문별 이력, 관리자 목록의 `status` 필터
 - `X-Member-Id` 헤더를 그대로 믿는다. 인증이 생기면 인증 정보에서 회원 id를 꺼내야 한다
 - 정렬 옵션 — 목록 조회는 최근 가입 순 고정이다

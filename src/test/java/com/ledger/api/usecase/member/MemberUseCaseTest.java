@@ -2,6 +2,7 @@ package com.ledger.api.usecase.member;
 
 import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.common.page.PageResult;
+import com.ledger.api.ledger.application.LedgerService;
 import com.ledger.api.member.application.MemberService;
 import com.ledger.api.member.domain.Member;
 import com.ledger.api.usecase.member.dto.JoinMemberAppRequest;
@@ -28,10 +29,12 @@ class MemberUseCaseTest {
     private static final Instant NOW = Instant.parse("2026-01-01T00:00:00Z");
 
     private MemberService memberService;
+    private LedgerService ledgerService;
 
     @BeforeEach
     void setUp() {
         memberService = mock(MemberService.class);
+        ledgerService = mock(LedgerService.class);
     }
 
     private static Member sample(long id) {
@@ -39,14 +42,15 @@ class MemberUseCaseTest {
     }
 
     @Test
-    @DisplayName("가입 유스케이스는 도메인 서비스에 위임하고 AppResponse로 변환한다")
+    @DisplayName("가입 유스케이스는 회원과 회원 예치금 계정을 만들고 AppResponse로 변환한다")
     void join() {
         when(memberService.join("user1@example.com")).thenReturn(sample(1L));
 
-        MemberAppResponse response = new JoinMemberUseCaseImpl(memberService)
+        MemberAppResponse response = new JoinMemberUseCaseImpl(memberService, ledgerService)
                 .join(new JoinMemberAppRequest("user1@example.com"));
 
         verify(memberService).join("user1@example.com");
+        verify(ledgerService).ensureMemberAccount(1L);
         assertThat(response).isEqualTo(new MemberAppResponse(1L, "user1@example.com", NOW, NOW));
     }
 

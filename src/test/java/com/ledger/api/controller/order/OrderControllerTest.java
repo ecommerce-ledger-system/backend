@@ -74,6 +74,17 @@ class OrderControllerTest {
         return Long.parseLong(body.replaceAll(".*\"orderNo\":(\\d+).*", "$1"));
     }
 
+    /** 회원 예치금 충전 (원장 API) */
+    private void charge(long memberId, long amount) throws Exception {
+        mockMvc.perform(post("/api/v1/ledger/transactions")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"eventType": "DEPOSIT_CHARGED", "eventId": "charge:%d:%d", "referenceId": "member:%d",
+                                 "effectiveAt": "2026-12-13T10:00:00+09:00", "amount": %d, "memberId": %d}
+                                """.formatted(memberId, System.nanoTime(), memberId, amount, memberId)))
+                .andExpect(status().isCreated());
+    }
+
     private ResultActions changeStatus(long memberId, long orderNo, String status) throws Exception {
         return mockMvc.perform(post("/api/v1/orders/{orderNo}/status", orderNo)
                 .header(MEMBER_ID, memberId)
@@ -88,6 +99,7 @@ class OrderControllerTest {
     @Test
     @DisplayName("주문하면 201과 금액 내역을 돌려준다")
     void create() throws Exception {
+        charge(buyer, 3000);
         createOrder(buyer, """
                 {"sellerId": %d, "payMethod": "CARD", "totalAmount": 7000, "depositAmount": 3000}
                 """.formatted(seller))
@@ -98,6 +110,23 @@ class OrderControllerTest {
                 .andExpect(jsonPath("$.fee").value(1000))
                 .andExpect(jsonPath("$.depositAmount").value(3000))
                 .andExpect(jsonPath("$.paymentAmount").value(7000));
+    }
+
+    @Test
+    @DisplayName("예치금이 모자라면 409 이고 주문도 만들어지지 않는다")
+    void insufficientDeposit() throws Exception {
+        charge(buyer, 2999);
+
+        createOrder(buyer, """
+                {"sellerId": %d, "payMethod": "CARD", "totalAmount": 7000, "depositAmount": 3000}
+                """.formatted(seller))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("예치금 잔액이 부족합니다")));
+
+        mockMvc.perform(get("/api/v1/admin/orders"))
+                .andExpect(jsonPath("$.totalElements").value(0));
+        mockMvc.perform(get("/api/v1/ledger/accounts/members/{memberId}", buyer))
+                .andExpect(jsonPath("$.balance").value(2999));
     }
 
     @Test
@@ -231,6 +260,7 @@ class OrderControllerTest {
     @Test
     @DisplayName("관리자 주문 목록은 최근 주문 순이고 dashboard 가 쓰는 필드를 모두 담는다")
     void adminOrders() throws Exception {
+        charge(buyer, 3000);
         long first = createOrder(seller, 1000, 0);
         long second = createOrder(seller, 7000, 3000);
 

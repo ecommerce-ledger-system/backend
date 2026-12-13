@@ -56,13 +56,13 @@ public class OrderService {
     }
 
     /** 요청한 회원의 입장에서 상태를 바꾸고 변경 이력을 남긴다. 동시 변경은 하나만 성공한다. */
-    public Order changeStatus(long orderNo, long memberId, OrderStatus to, String reason) {
+    public OrderStatusChange changeStatus(long orderNo, long memberId, OrderStatus to, String reason) {
         Order order = findById(orderNo);
         OrderStatus from = order.changeStatus(to, memberId, Instant.now(clock));
         Order saved = orderRepository.save(order);
-        historyRepository.save(OrderHistory.changed(saved, from, memberId, reason));
+        OrderHistory history = historyRepository.save(OrderHistory.changed(saved, from, memberId, reason));
         log.info("order status changed: no={}, {} -> {}, by={}", orderNo, from, to, memberId);
-        return saved;
+        return new OrderStatusChange(saved, from, history);
     }
 
     public Order findById(long orderNo) {
