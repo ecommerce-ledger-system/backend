@@ -88,7 +88,7 @@ class ArchitectureTest {
     @ArchTest
     static final ArchRule 컨트롤러는_유스케이스_구현체를_모른다 =
             noClasses().that().resideInAPackage(ROOT + ".controller..")
-                    .should().dependOnClassesThat().resideInAPackage(ROOT + ".usecase.impl..")
+                    .should().dependOnClassesThat().resideInAPackage(ROOT + ".usecase..impl..")
                     .because("컨트롤러는 유스케이스 인터페이스에만 의존한다");
 
     @ArchTest
@@ -103,25 +103,25 @@ class ArchitectureTest {
 
     @ArchTest
     static final ArchRule 웹_DTO_네이밍 =
-            classes().that().resideInAPackage(ROOT + ".controller.dto..")
+            classes().that().resideInAPackage(ROOT + ".controller..dto..")
                     .should().haveSimpleNameEndingWith("WebRequest")
                     .orShould().haveSimpleNameEndingWith("WebResponse");
 
     @ArchTest
     static final ArchRule 유스케이스_DTO_네이밍 =
-            classes().that().resideInAPackage(ROOT + ".usecase.dto..")
+            classes().that().resideInAPackage(ROOT + ".usecase..dto..")
                     .should().haveSimpleNameEndingWith("AppRequest")
                     .orShould().haveSimpleNameEndingWith("AppResponse");
 
     @ArchTest
     static final ArchRule 유스케이스_인터페이스_네이밍 =
-            classes().that().resideInAPackage(ROOT + ".usecase")
+            classes().that().resideInAPackage(ROOT + ".usecase.*")
                     .should().haveSimpleNameEndingWith("UseCase")
                     .andShould().beInterfaces();
 
     @ArchTest
     static final ArchRule 유스케이스_구현체_네이밍 =
-            classes().that().resideInAPackage(ROOT + ".usecase.impl..")
+            classes().that().resideInAPackage(ROOT + ".usecase..impl..")
                     .should().haveSimpleNameEndingWith("UseCaseImpl");
 
     @ArchTest
@@ -143,7 +143,7 @@ class ArchitectureTest {
 
     @ArchTest
     static final ArchRule 유스케이스_구현체는_트랜잭션_경계다 =
-            classes().that().resideInAPackage(ROOT + ".usecase.impl..")
+            classes().that().resideInAPackage(ROOT + ".usecase..impl..")
                     .should(openTransactionBoundary())
                     .because("여러 도메인 서비스 호출을 한 트랜잭션으로 묶기 위해서다");
 

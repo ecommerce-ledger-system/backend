@@ -117,5 +117,10 @@ class MemberServiceTest {
         public boolean existsByEmail(String email) {
             return store.values().stream().anyMatch(m -> m.getEmail().equals(email));
         }
+
+        @Override
+        public boolean existsById(Long id) {
+            return store.containsKey(id);
+        }
     }
 }

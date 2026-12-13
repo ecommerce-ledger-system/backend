@@ -27,4 +27,6 @@ public interface MemberRepositoryPort {
     PageResult<Member> findAll(PageQuery pageQuery);
 
     boolean existsByEmail(String email);
+
+    boolean existsById(Long id);
 }

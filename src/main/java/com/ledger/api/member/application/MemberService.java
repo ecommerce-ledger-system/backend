@@ -52,6 +52,11 @@ public class MemberService {
         return repository.findAll(pageQuery);
     }
 
+    /** 회원이 있는지만 본다. 다른 도메인의 유스케이스가 회원 id 를 확인할 때 쓴다. */
+    public boolean exists(Long id) {
+        return repository.existsById(id);
+    }
+
     public Member findById(Long id) {
         return repository.findById(id)
                 .orElseThrow(() -> new MemberNotFoundException(id));

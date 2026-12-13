@@ -55,22 +55,30 @@ com.ledger.api
 ├── LedgerApiApplication.java
 │
 ├── controller/                            ← 웹 계층 (인바운드 어댑터)
-│   ├── MemberController.java              유스케이스 인터페이스에만 의존
-│   └── dto/
-│       ├── JoinMemberWebRequest.java      @RequestBody + Bean Validation
-│       ├── JoinMemberWebResponse.java     가입 응답 { id }
-│       ├── MemberWebResponse.java         회원 응답 본문
-│       └── PageWebResponse.java           페이지 응답 (제네릭)
+│   ├── dto/                               도메인 공통 웹 DTO
+│   │   ├── PageWebResponse.java           페이지 응답 (제네릭)
+│   │   └── ErrorWebResponse.java          에러 응답 스키마 (OpenAPI 문서용)
+│   ├── member/
+│   │   ├── MemberController.java          유스케이스 인터페이스에만 의존
+│   │   └── dto/                           JoinMemberWebRequest, JoinMemberWebResponse, MemberWebResponse
+│   └── order/
+│       ├── OrderController.java           주문 생성·상태 변경 (X-Member-Id 헤더)
+│       ├── AdminOrderController.java      전체 주문·전체 이력 조회
+│       └── dto/                           CreateOrder~, ChangeOrderStatus~, OrderStatus~, Order~, OrderHistory~
 │
-├── usecase/                               ← 유스케이스 계층
-│   ├── JoinMemberUseCase.java             MemberAppResponse join(JoinMemberAppRequest)
-│   ├── ReadMemberUseCase.java             readAll(PageQuery) / readById(Long)
-│   ├── dto/
-│   │   ├── JoinMemberAppRequest.java
-│   │   └── MemberAppResponse.java         from(Member) — 도메인이 여기서 멈춘다
-│   └── impl/
-│       ├── JoinMemberUseCaseImpl.java     ★ 트랜잭션 경계가 이 계층에 있다
-│       └── ReadMemberUseCaseImpl.java     readOnly 트랜잭션
+├── usecase/                               ← 유스케이스 계층 (도메인별 하위 패키지)
+│   ├── member/
+│   │   ├── JoinMemberUseCase.java         MemberAppResponse join(JoinMemberAppRequest)
+│   │   ├── ReadMemberUseCase.java         readAll(PageQuery) / readById(Long)
+│   │   ├── dto/                           JoinMemberAppRequest, MemberAppResponse
+│   │   └── impl/                          ★ 트랜잭션 경계가 이 계층에 있다
+│   └── order/
+│       ├── CreateOrderUseCase.java        판매자 확인(Member) + 주문 생성(Order) 조율
+│       ├── ChangeOrderStatusUseCase.java
+│       ├── ReadOrderUseCase.java          readAll / readAllHistories (관리자용)
+│       ├── dto/                           CreateOrderAppRequest, ChangeOrderStatusAppRequest,
+│       │                                  OrderAppResponse, OrderHistoryAppResponse
+│       └── impl/
 │
 ├── member/                                ← Member 도메인 (헥사고날)
 │   ├── domain/
@@ -87,10 +95,23 @@ com.ledger.api
 │       ├── MemberJpaRepository.java       Spring Data (package-private)
 │       └── MemberMapper.java              도메인 ↔ 엔티티 변환
 │
+├── order/                                 ← Order 도메인 (헥사고날)
+│   ├── domain/
+│   │   ├── Order.java                     금액 불변식, 상태 변경(주체 확인 포함)
+│   │   ├── OrderHistory.java              변경 이력 (INSERT 전용)
+│   │   ├── OrderStatus.java               상태와 전이표, 전이별 허용 주체
+│   │   ├── OrderActor.java / PayMethod.java
+│   │   ├── FeePolicy.java                 수수료 10%, 원 미만 버림
+│   │   └── *Exception.java                400 / 403 / 404 / 409 로 번역되는 업무 예외
+│   ├── application/
+│   │   ├── OrderService.java              주문 + 이력을 함께 기록 (MANDATORY)
+│   │   └── port/out/                      OrderRepositoryPort, OrderHistoryRepositoryPort
+│   └── adapter/out/persistence/           orders(@Version), order_histories JPA 구현
+│
 ├── common/                                ← 도메인에 종속되지 않는 공통 기반
 │   ├── exception/
 │   │   ├── BusinessException.java         모든 업무 예외의 최상위 (abstract)
-│   │   ├── ErrorCode.java                 NOT_FOUND / INVALID_INPUT / CONFLICT / INTERNAL_ERROR
+│   │   ├── ErrorCode.java                 NOT_FOUND / INVALID_INPUT / FORBIDDEN / CONFLICT / INTERNAL_ERROR
 │   │   ├── NotFoundException.java
 │   │   └── InvalidInputException.java
 │   ├── page/
@@ -105,6 +126,8 @@ com.ledger.api
     └── OpenApiConfig.java                 OpenAPI 문서 메타데이터
 ```
 
+도메인이 둘이 되면서 `usecase/`와 `controller/`를 도메인별 하위 패키지로 나눴다. 여러 도메인이 함께 쓰는 웹 DTO(`PageWebResponse`, `ErrorWebResponse`)만 `controller/dto/`에 남는다.
+
 ---
 
 ## 3. 각 계층의 책임
@@ -118,6 +141,8 @@ HTTP를 유스케이스 호출로 번역하는 일만 한다.
 
 `MemberController`는 유스케이스 인터페이스 두 개(`JoinMemberUseCase`, `ReadMemberUseCase`)만 주입받는다. 구현체도 `MemberService`도 알지 못한다.
 
+웹 계층은 도메인 enum(`PayMethod`, `OrderStatus`)도 모른다. 요청의 결제수단·상태는 문자열로 받아 유스케이스까지 넘기고, 도메인의 `from(String)`이 해석한다. 없는 이름이면 `InvalidInputException`(400)이다.
+
 ### usecase/ — 유스케이스 계층
 
 "무엇을 할 수 있는가"를 인터페이스로 드러내고, 구현체가 그 흐름을 조율한다.
@@ -125,7 +150,7 @@ HTTP를 유스케이스 호출로 번역하는 일만 한다.
 - **인터페이스** — 유스케이스 단위로 하나씩. 호출자(컨트롤러, 배치, 메시지 컨슈머)는 이것만 본다.
 - **구현체** — 도메인 서비스를 호출하고, 돌아온 도메인 모델을 `~AppResponse`로 변환해 내보낸다. **트랜잭션 경계와 도메인 간 조율이 여기 있다.**
 
-지금은 Member 하나뿐이라 구현체가 얇지만, 이 계층은 **여러 도메인에 걸친 흐름을 조율할 자리**다. 예를 들어 member-api처럼 "가입하면 원장 계정을 만든다"가 필요해지면 `JoinMemberUseCaseImpl`이 `MemberService`와 `AccountService`를 함께 부른다. 자세한 규칙은 6장을 참고한다.
+이 계층은 **여러 도메인에 걸친 흐름을 조율할 자리**다. `CreateOrderUseCaseImpl`이 그 예다. 판매자가 회원인지(`MemberService.exists`) 확인한 뒤 주문을 만든다(`OrderService.create`). 두 도메인 서비스는 서로를 모른다. 자세한 규칙은 6장을 참고한다.
 
 ### member/ — 도메인
 
@@ -135,6 +160,12 @@ HTTP를 유스케이스 호출로 번역하는 일만 한다.
 - `application/MemberService` — 가입(중복 확인 후 저장), 목록, 상세 조회를 수행한다. 아웃바운드 포트에만 의존하므로 JPA를 모른다. **트랜잭션을 스스로 열지 않고**(`Propagation.MANDATORY`) 호출자의 것에 참여만 한다.
 - `application/port/out/MemberRepositoryPort` — **애플리케이션이 정의하고 어댑터가 구현한다**(의존성 역전). 시그니처에 JPA 타입이 없어서 구현을 JDBC나 인메모리 가짜 객체로 바꿔도 위 계층은 그대로다.
 - `adapter/out/persistence` — 포트의 JPA 구현. 도메인 `Member`와 `MemberJpaEntity`를 분리하고 `MemberMapper`로 변환한다.
+
+### order/ — 도메인
+
+- `domain/Order` — 금액 불변식(결제 금액·예치금 0 이상, 합 1원 이상, 자기 주문 금지)을 생성 시 검사하고, 수수료는 `FeePolicy`로 계산한다. `changeStatus(to, memberId, now)`가 요청한 회원이 구매자인지 판매자인지 가리고, `OrderStatus`의 전이표에 따라 그 입장에서 할 수 있는 전이인지 확인한다.
+- `application/OrderService` — 주문과 변경 이력을 **항상 함께** 기록한다. `MANDATORY`라 둘이 한 트랜잭션에 묶인다.
+- `adapter/out/persistence` — `orders`는 `@Version`으로 낙관적 락을 건다. 상태 변경을 저장할 때 즉시 flush해서 버전 충돌을 그 자리에서 `OrderConcurrentModificationException`(409)으로 바꾼다.
 
 ### common/ — 공통 기반
 
@@ -263,6 +294,11 @@ DuplicateEmailException  extends                              BusinessException 
 |---|---|
 | 없는 회원 조회 | 404 |
 | 이미 가입된 이메일 | 409 |
+| 자기 자신에게 주문, 없는 판매자, 금액 규칙 위반, 없는 결제수단·상태 이름 | 400 |
+| `X-Member-Id` 헤더 누락 | 400 |
+| 주문 당사자가 아님, 그 전이를 할 수 없는 입장(예: 판매자가 결제) | 403 |
+| 없는 주문 | 404 |
+| 현재 상태에서 갈 수 없는 상태, 동시 상태 변경(버전 충돌) | 409 |
 | `@Valid` 실패 (이메일 형식 등) | 400 + `fieldErrors` |
 | `page`/`size` 범위 초과 | 400 |
 | 깨진 JSON 본문, 경로 변수 타입 불일치 | 400 |
@@ -351,22 +387,60 @@ alter table if exists member
    add constraint uk_member_email unique (email)
 ```
 
+```sql
+create table orders (
+    no bigint generated by default as identity,   -- 주문 번호
+    buyer_id bigint not null,
+    seller_id bigint not null,
+    pay_method varchar(30) not null,
+    amount bigint not null,                         -- 수수료를 뺀 금액
+    fee bigint not null,
+    deposit_amount bigint not null,                 -- 예치금 사용 금액 (저장만)
+    status varchar(30) not null,
+    version bigint not null,                        -- 낙관적 락
+    created_at timestamp(6) with time zone not null,
+    updated_at timestamp(6) with time zone not null,
+    primary key (no)
+)
+
+create table order_histories (
+    id bigint generated by default as identity,
+    order_no bigint not null,
+    from_status varchar(30),                        -- 생성 이력은 null
+    to_status varchar(30) not null,
+    changed_by bigint not null,                     -- 변경한 회원 id
+    reason varchar(255),
+    created_at timestamp(6) with time zone not null,
+    primary key (id)
+)
+create index ix_order_histories_order on order_histories (order_no, id)
+```
+
+order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금 범위)과 외래 키는 `ddl-auto`로 만들 수 없어 도메인 불변식이 대신 지킨다. 구매자·판매자·상태별 조회 API를 옮기지 않았으므로 그 인덱스도 없다.
+
 `http://localhost:8080/h2-console`에서 `jdbc:h2:file:./data/ledger`로 접속해 데이터를 직접 볼 수 있다.
 
 ---
 
 ## 10. 테스트 전략
 
-계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 46건.**
+계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 118건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
 | `ArchitectureTest` | 14 | 없음 (클래스 파일 분석) | 이 문서의 구조 규칙 |
 | `member/domain/MemberTest` | 9 | 없음 (순수 자바) | 이메일 불변식 |
-| `usecase/MemberUseCaseTest` | 2 | 없음 (Mockito) | 구현체 → 서비스 위임, AppResponse 변환 |
+| `order/domain/OrderTest` | 12 | 없음 (순수 자바) | 금액 불변식, 상태 변경 주체 |
+| `order/domain/OrderStatusTest` | 21 | 없음 (순수 자바) | 전이표, 이름 해석 |
+| `order/domain/FeePolicyTest` | 9 | 없음 (순수 자바) | 10% 버림, 넘침 |
+| `usecase/member/MemberUseCaseTest` | 2 | 없음 (Mockito) | 구현체 → 서비스 위임, AppResponse 변환 |
+| `usecase/order/OrderUseCaseTest` | 4 | 없음 (Mockito) | 판매자 확인 조율, 이름 해석 |
 | `member/application/MemberServiceTest` | 4 | 없음 (포트 가짜 구현) | 가입·중복·조회·페이징 |
-| `usecase/TransactionBoundaryTest` | 4 | 스프링 + H2 | 트랜잭션 경계와 롤백 |
-| `controller/MemberControllerTest` | 7 | 스프링 + H2 | 전 구간 통합 (201/409/400/404, 페이징) |
+| `order/application/OrderServiceTest` | 4 | 없음 (포트 가짜 구현) | 주문·이력 함께 기록, 정렬 |
+| `usecase/member/TransactionBoundaryTest` | 4 | 스프링 + H2 | 트랜잭션 경계와 롤백 |
+| `usecase/order/OrderTransactionBoundaryTest` | 6 | 스프링 + H2 | 주문·이력 함께 롤백, 동시 변경 충돌 |
+| `controller/member/MemberControllerTest` | 7 | 스프링 + H2 | 전 구간 통합 (201/409/400/404, 페이징) |
+| `controller/order/OrderControllerTest` | 16 | 스프링 + H2 | 전 구간 통합 (201/400/403/404/409, dashboard 응답 모양) |
 | `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
 | `LedgerApiApplicationTests` | 1 | 스프링 | 컨텍스트 로딩 |
 
@@ -382,10 +456,10 @@ alter table if exists member
 2. **아웃바운드 포트** — `account/application/port/out/AccountRepositoryPort.java`
 3. **도메인 서비스** — `account/application/AccountService.java` (`@Service`, `@Transactional(propagation = MANDATORY)`, 포트에만 의존). **다른 도메인 서비스를 주입받지 않는다.**
 4. **영속성 어댑터** — `account/adapter/out/persistence/`에 `AccountJpaEntity`, `AccountJpaRepository`, `AccountMapper`, `AccountPersistenceAdapter`
-5. **유스케이스 DTO** — `usecase/dto/`에 `~AppRequest`, `AccountAppResponse` (+ `from(Account)`)
-6. **유스케이스** — `usecase/`에 인터페이스, `usecase/impl/`에 구현체. 구현체에 `@Transactional`을 붙인다 — **경계는 여기다.**
-7. **웹 DTO** — `controller/dto/`에 `~WebRequest`(+`toAppRequest()`), `~WebResponse`(+`from(~AppResponse)`)
-8. **컨트롤러** — `controller/AccountController.java` (유스케이스 인터페이스만 주입)
+5. **유스케이스 DTO** — `usecase/account/dto/`에 `~AppRequest`, `AccountAppResponse` (+ `from(Account)`)
+6. **유스케이스** — `usecase/account/`에 인터페이스, `usecase/account/impl/`에 구현체. 구현체에 `@Transactional`을 붙인다 — **경계는 여기다.**
+7. **웹 DTO** — `controller/account/dto/`에 `~WebRequest`(+`toAppRequest()`), `~WebResponse`(+`from(~AppResponse)`)
+8. **컨트롤러** — `controller/account/AccountController.java` (유스케이스 인터페이스만 주입)
 9. **테스트** — 도메인 / 유스케이스 / 서비스 / 통합 네 갈래
 10. **점검** — `./gradlew test`
 
@@ -426,6 +500,8 @@ alter table if exists member
 - 인증/인가 (요구사항상 제외)
 - DB 마이그레이션 도구 (`ddl-auto: update`에 의존 중)
 - 가입 후 원장(ledger) 계정 생성 연동 — member-api에는 있었으나 옮기지 않았다
+- 주문의 원장 연동 — order-api의 예치금 예약(주문 생성 시)과 결제완료·취소·구매확정 원장 기록(상태 변경 커밋 뒤)을 옮기지 않았다. `depositAmount`는 저장만 한다
+- 주문 조회 중 dashboard가 쓰지 않는 것 — 내 주문 목록(`?as=BUYER|SELLER`), 주문 상세, 주문별 이력, 관리자 목록의 `status` 필터
+- `X-Member-Id` 헤더를 그대로 믿는다. 인증이 생기면 인증 정보에서 회원 id를 꺼내야 한다
 - 정렬 옵션 — 목록 조회는 최근 가입 순 고정이다
 - 커서 기반 페이징 — 지금은 오프셋 방식이라 뒤쪽 페이지에서 느려진다
-- 도메인별 패키지 분리 — `usecase/`와 `controller/dto/`는 아직 평평하다. 도메인이 둘이 되는 시점에 `usecase/member/`, `usecase/account/`로 나눈다.

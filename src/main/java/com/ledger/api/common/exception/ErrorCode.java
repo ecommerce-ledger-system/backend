@@ -15,6 +15,9 @@ public enum ErrorCode {
     /** 입력 값이 규칙에 맞지 않음. */
     INVALID_INPUT("Bad Request"),
 
+    /** 요청한 사람이 그 일을 할 수 없음. */
+    FORBIDDEN("Forbidden"),
+
     /** 현재 상태에서 수행할 수 없는 요청. */
     CONFLICT("Conflict"),
 
