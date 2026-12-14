@@ -76,6 +76,7 @@ class LedgerPeriodTest {
     void closeFlow() throws Exception {
         charge("2001-03-10T10:00:00+09:00", 10_000).andExpect(status().isCreated());
         adjust("2001-03-31T23:00:00+09:00", 1_200, "ACCRUED_EXPENSE").andExpect(status().isCreated());
+        adjust("2001-03-31T23:10:00+09:00", 3_000, "ACCRUED_REVENUE").andExpect(status().isCreated());
         // UTC 로는 3월 31일이지만 한국 시간으로 4월이다
         charge("2001-04-01T00:30:00+09:00", 500).andExpect(status().isCreated());
 
@@ -84,6 +85,9 @@ class LedgerPeriodTest {
                 .andExpect(jsonPath("$.closed").value(false))
                 .andExpect(jsonPath("$.closedAt").doesNotExist()));
         assertThat(num(open, memberCode, "closingBalance")).isEqualTo(10_000);
+        // 마감 전에는 손익 계정이 그대로 남아 있다
+        assertThat(num(open, "4100", "closingBalance")).isEqualTo(3_000);
+        assertThat(num(open, "4100", "preClosingBalance")).isEqualTo(3_000);
 
         // 마감
         Map<String, Map<String, Object>> march = lines(close("2001-03").andExpect(status().isOk())
@@ -91,17 +95,33 @@ class LedgerPeriodTest {
                 .andExpect(jsonPath("$.startAt").value("2001-02-28T15:00:00Z"))
                 .andExpect(jsonPath("$.endAt").value("2001-03-31T15:00:00Z"))
                 .andExpect(jsonPath("$.closed").value(true))
-                .andExpect(jsonPath("$.closedAt").exists()));
-        assertThat(march.keySet()).containsExactlyInAnyOrder("1100", "2200", "5100", memberCode);
+                .andExpect(jsonPath("$.closedAt").exists())
+                .andExpect(jsonPath("$.netIncome").value(1_800)));
+        assertThat(march.keySet()).containsExactlyInAnyOrder("1100", "1150", "2200", "3100", "4100", "5100", memberCode);
         assertThat(num(march, "1100", "periodDebit")).isEqualTo(10_000);
         assertThat(num(march, "1100", "closingBalance")).isEqualTo(10_000);
         assertThat(num(march, memberCode, "openingBalance")).isZero();
         assertThat(num(march, memberCode, "periodCredit")).isEqualTo(10_000);
         assertThat(num(march, memberCode, "closingBalance")).isEqualTo(10_000);
         assertThat(num(march, "5100", "adjustingDebit")).isEqualTo(1_200);
-        assertThat(num(march, "5100", "closingBalance")).isEqualTo(1_200);
         assertThat(num(march, "5100", "unadjustedClosingBalance")).isZero();
         assertThat(num(march, "2200", "unadjustedClosingBalance")).isZero();
+        // 마감 분개: 수익 4100 차변 3,000 / 비용 5100 대변 1,200, 순이익 1,800 은 이익잉여금 3100 대변
+        assertThat(num(march, "4100", "preClosingBalance")).isEqualTo(3_000);
+        assertThat(num(march, "4100", "closingDebit")).isEqualTo(3_000);
+        assertThat(num(march, "4100", "closingBalance")).isZero();
+        assertThat(num(march, "5100", "preClosingBalance")).isEqualTo(1_200);
+        assertThat(num(march, "5100", "closingCredit")).isEqualTo(1_200);
+        assertThat(num(march, "5100", "closingBalance")).isZero();
+        assertThat(num(march, "3100", "closingCredit")).isEqualTo(1_800);
+        assertThat(num(march, "3100", "preClosingBalance")).isZero();
+        assertThat(num(march, "3100", "closingBalance")).isEqualTo(1_800);
+        assertThat(num(march, "1100", "closingDebit")).isZero();
+        mockMvc.perform(get("/api/v1/ledger/transactions").param("referenceId", "period:2001-03"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content.length()").value(1))
+                .andExpect(jsonPath("$.content[0].eventType").value("CLOSING_ENTRY"))
+                .andExpect(jsonPath("$.content[0].effectiveAt").value("2001-03-31T14:59:59.999999Z"));
 
         // 저장된 값을 다시 읽어도 같다
         assertThat(lines(trialBalance("2001-03").andExpect(jsonPath("$.closed").value(true)))).isEqualTo(march);
@@ -119,12 +139,18 @@ class LedgerPeriodTest {
         assertThat(num(april, memberCode, "openingBalance")).isEqualTo(10_000);
         assertThat(num(april, memberCode, "periodCredit")).isEqualTo(500);
         assertThat(num(april, memberCode, "closingBalance")).isEqualTo(10_500);
-        assertThat(num(april, "5100", "openingBalance")).isEqualTo(1_200);
+        // 손익 계정은 0 에서, 이익잉여금은 순이익을 넘겨받아 시작한다
+        assertThat(april).doesNotContainKeys("4100", "5100");
+        assertThat(num(april, "3100", "openingBalance")).isEqualTo(1_800);
+        assertThat(jsonNum(trialBalance("2001-04"), "$.netIncome")).isZero();
 
         // 4월에 거래가 있으니 6월을 먼저 마감할 수 없다
         close("2001-06").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value(containsString("2001-04 기간에 마감되지 않은 거래")));
         close("2001-04").andExpect(status().isOk());
+        // 손익이 없으면 마감 분개를 기록하지 않는다
+        mockMvc.perform(get("/api/v1/ledger/transactions").param("referenceId", "period:2001-04"))
+                .andExpect(jsonPath("$.content.length()").value(0));
 
         // 5월은 거래가 없어 건너뛰고 6월을 마감할 수 있다
         Map<String, Map<String, Object>> june = lines(close("2001-06").andExpect(status().isOk()));
@@ -231,6 +257,11 @@ class LedgerPeriodTest {
 
     private ResultActions trialBalance(String period) throws Exception {
         return mockMvc.perform(get("/api/v1/ledger/periods/{period}/trial-balance", period));
+    }
+
+    private static long jsonNum(ResultActions result, String path) throws Exception {
+        String body = result.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, path)).longValue();
     }
 
     /** 계정 코드 → 시산표 한 줄 */

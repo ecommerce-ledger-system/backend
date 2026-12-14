@@ -121,11 +121,12 @@ com.ledger.api
 │
 ├── ledger/                                ← Ledger 도메인 (헥사고날)
 │   ├── domain/
-│   │   ├── LedgerEventType.java           이벤트 13종과 분개 규칙 (차변 합 = 대변 합), API 로 받는 이벤트 표시
+│   │   ├── LedgerEventType.java           이벤트 14종(마감 분개 포함)과 분개 규칙 (차변 합 = 대변 합), API 로 받는 이벤트 표시
 │   │   ├── SystemAccount.java / AdjustmentType.java  시스템 계정과목 16개, 결산 정리 분개 종류
 │   │   ├── LedgerTransaction.java / LedgerEntry.java  거래와 분개 (INSERT 전용), 계정별 전기 금액
 │   │   ├── LedgerAccount.java / LedgerBalance.java    계정, 잔액 (회원 예치금은 0 아래로 못 내려감)
 │   │   ├── AccountingPeriod.java          회계 기간 (한국 시간 기준 한 달), 마감 가능 시점
+│   │   ├── ClosingLine.java               마감 분개로 0 으로 만들 손익 계정과 잔액
 │   │   ├── PeriodBalance.java / AccountMovement.java / PeriodTrialBalance.java  기간 잔액, 기간 분개 합계, 기간 시산표
 │   │   └── *Exception.java                400 / 404 / 409 / 500 으로 번역되는 업무 예외
 │   ├── application/
@@ -208,7 +209,8 @@ HTTP를 유스케이스 호출로 번역하는 일만 한다.
 - **마감** — 끝난 기간만, 오래된 것부터 차례로 마감한다. 마감선과 이 기간 사이에 거래가 있으면 그 달부터 마감해야 한다. 거래가 없는 달은 건너뛸 수 있다. 마감하면 직전 마감 기간의 기말 잔액을 기초 잔액으로, 이 기간 분개를 `ledger_entries`에서 집계해 계정별 `period_balances`를 저장한다. 기초 잔액도 분개도 없는 계정은 행을 만들지 않는다(행이 없으면 0). `ledger_balances`를 복사하지 않으므로, 결산 정리 분개를 다음 달에 그 달 날짜로 넣어도 맞는 기간에 들어간다.
 - **마감된 기간 기록 거부** — `LedgerService.post`는 `effective_at`이 마감선 이전이면 `LedgerPeriodClosedException`(409)을 던진다. 같은 (eventType, eventId) 재요청은 그보다 먼저 기존 거래를 돌려준다.
 - **마감과 기록이 겹칠 때** — 모든 분개 규칙은 시스템 계정을 하나 이상 쓴다(`LedgerEventTypeTest`가 확인). 마감은 먼저 **시스템 계정 잔액 16행을 account id 오름차순으로 쓰기 잠금**하고, 기록은 잔액을 잠근 **뒤에** 마감선을 확인한다. 그래서 기록이 먼저 잠갔으면 마감이 그 커밋을 기다렸다가 집계에 넣고, 마감이 먼저 잠갔으면 기록이 마감 커밋 뒤 마감선을 보고 거부된다. 잠그는 순서가 전기와 같아 교착하지 않는다. 대신 마감하는 동안 모든 기록이 잠깐 멈춘다.
-- **손익 계정** — 기간마다 0에서 다시 시작하지 않는다(마감 분개가 아직 없다). 기초 잔액은 모든 계정이 직전 기말 잔액이다.
+- **마감 분개** — 마감은 잔액을 잠근 뒤, 기간 잔액을 저장하기 전에 `CLOSING_ENTRY`를 `LedgerService.post`로 기록한다. 마감 직전 수익·비용 계정 잔액을 반대쪽에 같은 금액으로 기록해 0으로 만들고(음수 잔액이면 같은 쪽), 차액(당기순이익)을 이익잉여금(3100)에 넘긴다(순이익이면 대변, 순손실이면 차변). effectiveAt은 기간 끝 1µs 전이라 그 기간에 들어가고, eventId `period:2026-11`로 한 번만 기록된다. 손익 잔액이 모두 0이면 기록하지 않는다. 진짜 거래라 `ledger_balances`도 함께 바뀌므로, 지금 잔액 시산표(`/trial-balance`)에서도 마감한 기간의 손익은 3100에 들어가 있다.
+- **손익 계정** — 마감 분개로 기말 잔액이 0이 되므로 다음 기간 기초 잔액도 0이다. 다른 계정은 직전 기말 잔액이 기초 잔액이다. 기간 시산표의 `preClosingBalance`(마감 분개 전, 수정 후)가 그 기간 손익이고, `netIncome`은 수익 합 - 비용 합이다. 마감 전인 기간은 마감 분개가 없으니 `preClosingBalance` = `closingBalance`다.
 - **기간 시산표** — 마감된 기간은 저장된 값을, 마감 전 기간은 "직전 마감 잔액 + 그 뒤 분개"로 계산한다. 수정 전 기말 잔액은 **그 기간의** 결산 정리 분개만 뺀다.
 
 ### common/ — 공통 기반
@@ -524,7 +526,8 @@ create table period_balances (                      -- 기간별 계정 잔액 (
     opening_balance bigint not null,                -- 직전 기간 기말 잔액
     period_debit bigint not null, period_credit bigint not null,        -- 결산 정리 분개 포함
     adjusting_debit bigint not null, adjusting_credit bigint not null,  -- 그중 결산 정리 분개 몫
-    closing_balance bigint not null,                -- 기말 잔액 (수정 후)
+    closing_debit bigint default 0 not null, closing_credit bigint default 0 not null,  -- 그중 마감 분개 몫
+    closing_balance bigint not null,                -- 기말 잔액 (마감 분개 후)
     primary key (period_id, account_id)
 )
 ```
@@ -539,7 +542,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 ## 10. 테스트 전략
 
-계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 187건.**
+계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 195건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
@@ -548,10 +551,10 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `order/domain/OrderTest` | 12 | 없음 (순수 자바) | 금액 불변식, 상태 변경 주체 |
 | `order/domain/OrderStatusTest` | 21 | 없음 (순수 자바) | 전이표, 이름 해석 |
 | `order/domain/FeePolicyTest` | 9 | 없음 (순수 자바) | 10% 버림, 넘침 |
-| `ledger/domain/LedgerEventTypeTest` | 34 | 없음 (순수 자바) | 13종 분개 균형, 이벤트별 입력·계정, 전기 순서, 모든 이벤트가 시스템 계정을 씀 |
+| `ledger/domain/LedgerEventTypeTest` | 40 | 없음 (순수 자바) | 14종 분개 균형, 이벤트별 입력·계정, 전기 순서, 모든 이벤트가 시스템 계정을 씀, 마감 분개(순이익·순손실·음수 잔액·입력 검사) |
 | `ledger/domain/LedgerBalanceTest` | 5 | 없음 (순수 자바) | 정상 잔액 방향, 회원 예치금 음수 금지 |
 | `ledger/domain/AccountingPeriodTest` | 9 | 없음 (순수 자바) | 한국 시간 기준 기간 경계, 마감 가능 시점, 기간 형식 |
-| `ledger/domain/PeriodBalanceTest` | 5 | 없음 (순수 자바) | 기초 + 기간 분개 = 기말, 수정 전 잔액, 빈 계정 |
+| `ledger/domain/PeriodBalanceTest` | 7 | 없음 (순수 자바) | 기초 + 기간 분개 = 기말, 수정 전·마감 전 잔액, 빈 계정 |
 | `usecase/member/MemberUseCaseTest` | 2 | 없음 (Mockito) | 회원·예치금 계정 함께 생성, AppResponse 변환 |
 | `usecase/order/OrderUseCaseTest` | 4 | 없음 (Mockito) | 판매자 확인·예치금 예약·원장 기록 조율, 이름 해석 |
 | `member/application/MemberServiceTest` | 4 | 없음 (포트 가짜 구현) | 가입·중복·조회·페이징 |
@@ -562,7 +565,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `controller/order/OrderControllerTest` | 17 | 스프링 + H2 | 전 구간 통합 (201/400/403/404/409, 예치금 부족 롤백, dashboard 응답 모양) |
 | `controller/order/OrderLedgerIntegrationTest` | 5 | 스프링 + H2 | 주문 흐름별 원장 이벤트와 잔액 (구매확정, 결제 전·후 취소) |
 | `controller/ledger/LedgerControllerTest` | 6 | 스프링 + H2 | 충전, 멱등, 거절되는 이벤트, 시산표 수정 전·후, 계정별 원장 |
-| `controller/ledger/LedgerPeriodTest` | 3 | 스프링 + H2 | 월 마감 흐름(기간 잔액, 마감 기간 기록 거부, 차례로 마감, 빈 달 건너뛰기), 기록과 마감의 동시 실행 |
+| `controller/ledger/LedgerPeriodTest` | 3 | 스프링 + H2 | 월 마감 흐름(기간 잔액, 마감 분개와 순이익 이월, 마감 기간 기록 거부, 차례로 마감, 빈 달 건너뛰기), 기록과 마감의 동시 실행 |
 | `usecase/ledger/LedgerConcurrencyTest` | 1 | 스프링 + H2 | 같은 예치금으로 동시 주문해도 잔액보다 많이 빠지지 않음 |
 | `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
 | `LedgerApiApplicationTests` | 1 | 스프링 | 컨텍스트 로딩 |
@@ -634,7 +637,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 - 인증/인가 (요구사항상 제외)
 - DB 마이그레이션 도구 (`ddl-auto: update`에 의존 중)
-- 마감 분개(손익 계정 → 3100 이익잉여금)와 역분개, 기간 마감 취소 — 지금은 손익 계정 잔액이 기간을 넘어 누적된다
+- 역분개, 기간 마감 취소(마감 분개를 되돌리는 것 포함)
 - 기존 `GET /ledger/trial-balance?adjusted=false`는 기간과 상관없이 모든 결산 정리 분개를 뺀다. 기간별로는 `GET /ledger/periods/{period}/trial-balance`를 쓴다
 - 예치금 출금(회원 예치금 → 은행 계좌)과 충전 취소 — ledger-api에도 없었다. 지금은 예치금이 쌓이기만 한다
 - 원장 조회 중 dashboard가 쓰지 않는 것 — 거래 단건(`GET /ledger/transactions/{id}`), 전체 계정 목록(`GET /ledger/accounts`)

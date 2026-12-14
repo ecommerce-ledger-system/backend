@@ -14,16 +14,20 @@ public record PeriodAccountBalanceWebResponse(
         @Schema(description = "회원 계정이면 MEMBER, 시스템 계정이면 null") String ownerType,
         Long ownerId,
         @Schema(description = "기초 잔액 (직전 기간 기말 잔액)", example = "50000") long openingBalance,
-        @Schema(description = "이 기간 차변 합 (결산 정리 분개 포함)", example = "12000") long periodDebit,
-        @Schema(description = "이 기간 대변 합 (결산 정리 분개 포함)", example = "2000") long periodCredit,
+        @Schema(description = "이 기간 차변 합 (결산 정리 분개·마감 분개 포함)", example = "12000") long periodDebit,
+        @Schema(description = "이 기간 대변 합 (결산 정리 분개·마감 분개 포함)", example = "2000") long periodCredit,
         @Schema(description = "그중 결산 정리 분개 차변 합", example = "0") long adjustingDebit,
         @Schema(description = "그중 결산 정리 분개 대변 합", example = "0") long adjustingCredit,
-        @Schema(description = "결산 정리 분개를 뺀 기말 잔액 (수정 전 시산표)", example = "60000") long unadjustedClosingBalance,
-        @Schema(description = "기말 잔액 (수정 후 시산표)", example = "60000") long closingBalance
+        @Schema(description = "그중 마감 분개 차변 합 (손익 계정 → 이익잉여금)", example = "0") long closingDebit,
+        @Schema(description = "그중 마감 분개 대변 합", example = "0") long closingCredit,
+        @Schema(description = "결산 정리 분개와 마감 분개를 뺀 기말 잔액 (수정 전 시산표)", example = "60000") long unadjustedClosingBalance,
+        @Schema(description = "마감 분개 전 기말 잔액 (수정 후 시산표). 손익 계정은 이 기간 손익", example = "60000") long preClosingBalance,
+        @Schema(description = "기말 잔액 (마감 분개 후). 마감한 기간의 손익 계정은 0", example = "60000") long closingBalance
 ) {
     public static PeriodAccountBalanceWebResponse from(PeriodAccountBalanceAppResponse r) {
         return new PeriodAccountBalanceWebResponse(r.accountId(), r.accountCode(), r.accountName(), r.accountType(),
                 r.normalBalance(), r.ownerType(), r.ownerId(), r.openingBalance(), r.periodDebit(), r.periodCredit(),
-                r.adjustingDebit(), r.adjustingCredit(), r.unadjustedClosingBalance(), r.closingBalance());
+                r.adjustingDebit(), r.adjustingCredit(), r.closingDebit(), r.closingCredit(), r.unadjustedClosingBalance(),
+                r.preClosingBalance(), r.closingBalance());
     }
 }

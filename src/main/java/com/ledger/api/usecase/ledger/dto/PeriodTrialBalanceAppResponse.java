@@ -12,10 +12,11 @@ public record PeriodTrialBalanceAppResponse(
         Instant endAt,
         boolean closed,
         Instant closedAt,
+        long netIncome,
         List<PeriodAccountBalanceAppResponse> accounts
 ) {
     public static PeriodTrialBalanceAppResponse from(PeriodTrialBalance t) {
-        return new PeriodTrialBalanceAppResponse(t.month().toString(), t.startAt(), t.endAt(), t.closed(), t.closedAt(),
+        return new PeriodTrialBalanceAppResponse(t.month().toString(), t.startAt(), t.endAt(), t.closed(), t.closedAt(), t.netIncome(),
                 t.accounts().stream().map(PeriodAccountBalanceAppResponse::from).toList());
     }
 }

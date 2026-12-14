@@ -95,16 +95,13 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
     @Override
     public List<AccountMovement> sumByAccount(Instant from, Instant to) {
         List<Object[]> rows = from == null
-                ? entries.sumByAccountAndDirectionBefore(to, LedgerEventType.ADJUSTING_ENTRY)
-                : entries.sumByAccountAndDirectionBetween(from, to, LedgerEventType.ADJUSTING_ENTRY);
+                ? entries.sumByAccountDirectionAndEventBefore(to)
+                : entries.sumByAccountDirectionAndEventBetween(from, to);
         Map<Long, AccountMovement> sums = new TreeMap<>();
         for (Object[] row : rows) {
             long accountId = (Long) row[0];
-            long amount = ((Number) row[2]).longValue();
-            long adjusting = ((Number) row[3]).longValue();
-            AccountMovement part = row[1] == Direction.DEBIT
-                    ? new AccountMovement(accountId, amount, 0, adjusting, 0)
-                    : new AccountMovement(accountId, 0, amount, 0, adjusting);
+            AccountMovement part = AccountMovement.of(accountId, (Direction) row[1], ((Number) row[3]).longValue(),
+                    (LedgerEventType) row[2]);
             sums.merge(accountId, part, AccountMovement::plus);
         }
         return List.copyOf(sums.values());

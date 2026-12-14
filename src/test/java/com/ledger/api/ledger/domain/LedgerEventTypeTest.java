@@ -15,7 +15,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** 분개 규칙: 모든 이벤트의 차변 합 = 대변 합, 이벤트별 입력 검사, 계정. */
 class LedgerEventTypeTest {
 
-    private static final PostingInput FULL = new PostingInput(10_000L, 1_000L, 2L, 1L, 3L, AdjustmentType.ACCRUED_EXPENSE);
+    /** 마감 분개 차변 합 = 수수료 수익 잔액 10,000 = amount */
+    private static final List<ClosingLine> CLOSING = List.of(new ClosingLine(SystemAccount.FEE_REVENUE, 10_000));
+    private static final PostingInput FULL =
+            new PostingInput(10_000L, 1_000L, 2L, 1L, 3L, AdjustmentType.ACCRUED_EXPENSE, CLOSING);
 
     @ParameterizedTest
     @EnumSource(LedgerEventType.class)
@@ -33,7 +36,7 @@ class LedgerEventTypeTest {
     @DisplayName("모든 이벤트는 시스템 계정을 하나 이상 쓴다 (기간 마감이 시스템 계정 잔액 잠금으로 기록을 막는 전제)")
     void touchesSystemAccount(LedgerEventType type) {
         for (AdjustmentType adjustment : AdjustmentType.values()) {
-            PostingInput input = new PostingInput(10_000L, 1_000L, 2L, 1L, 3L, adjustment);
+            PostingInput input = new PostingInput(10_000L, 1_000L, 2L, 1L, 3L, adjustment, CLOSING);
             assertThat(LedgerTransaction.postingsOf(type, input))
                     .anyMatch(p -> p.account() instanceof AccountRef.System);
         }
@@ -77,6 +80,62 @@ class LedgerEventTypeTest {
         assertThat(LedgerEventType.ADJUSTING_ENTRY.postings(PostingInput.of(500).withAdjustment(AdjustmentType.BAD_DEBT_ALLOWANCE)))
                 .extracting(p -> ((AccountRef.System) p.account()).account().code())
                 .containsExactly("5200", "1119");
+    }
+
+    @Test
+    @DisplayName("마감 분개: 수익 차변·비용 대변으로 0 을 만들고 순이익은 이익잉여금 대변")
+    void closingNetIncome() {
+        PostingInput input = PostingInput.closing(List.of(
+                new ClosingLine(SystemAccount.FEE_REVENUE, 3_000),
+                new ClosingLine(SystemAccount.COMMISSION_EXPENSE, 1_000),
+                new ClosingLine(SystemAccount.BAD_DEBT_EXPENSE, 0)));
+
+        assertThat(input.amount()).isEqualTo(3_000);
+        assertThat(LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY, input)).containsExactly(
+                new Posting(new AccountRef.System(SystemAccount.FEE_REVENUE), Direction.DEBIT, 3_000),
+                new Posting(new AccountRef.System(SystemAccount.COMMISSION_EXPENSE), Direction.CREDIT, 1_000),
+                new Posting(new AccountRef.System(SystemAccount.RETAINED_EARNINGS), Direction.CREDIT, 2_000));
+    }
+
+    @Test
+    @DisplayName("마감 분개: 순손실이면 이익잉여금 차변, 음수 잔액은 같은 쪽에 기록해 0 을 만든다")
+    void closingNetLoss() {
+        PostingInput input = PostingInput.closing(List.of(
+                new ClosingLine(SystemAccount.FEE_REVENUE, -500),
+                new ClosingLine(SystemAccount.COMMISSION_EXPENSE, 1_200)));
+
+        assertThat(LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY, input)).containsExactly(
+                new Posting(new AccountRef.System(SystemAccount.FEE_REVENUE), Direction.CREDIT, 500),
+                new Posting(new AccountRef.System(SystemAccount.COMMISSION_EXPENSE), Direction.CREDIT, 1_200),
+                new Posting(new AccountRef.System(SystemAccount.RETAINED_EARNINGS), Direction.DEBIT, 1_700));
+    }
+
+    @Test
+    @DisplayName("마감 분개: 수익과 비용이 같으면 이익잉여금 줄은 없다")
+    void closingBreakEven() {
+        PostingInput input = PostingInput.closing(List.of(
+                new ClosingLine(SystemAccount.FEE_REVENUE, 800),
+                new ClosingLine(SystemAccount.COMMISSION_EXPENSE, 800)));
+
+        assertThat(LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY, input))
+                .noneMatch(p -> ((AccountRef.System) p.account()).account() == SystemAccount.RETAINED_EARNINGS);
+    }
+
+    @Test
+    @DisplayName("마감 분개는 손익 계정만, 한 번씩, 차변 합과 같은 금액으로만 받는다")
+    void closingInvalid() {
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY,
+                PostingInput.closing(List.of(new ClosingLine(SystemAccount.ORDINARY_DEPOSIT, 100)))))
+                .isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("1100");
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY,
+                PostingInput.closing(List.of(new ClosingLine(SystemAccount.FEE_REVENUE, 100),
+                        new ClosingLine(SystemAccount.FEE_REVENUE, 50)))))
+                .isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("두 번");
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY,
+                new PostingInput(999, null, null, null, null, null, CLOSING)))
+                .isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("차변 합");
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY, PostingInput.of(1)))
+                .isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("closingLines");
     }
 
     @Test

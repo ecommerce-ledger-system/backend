@@ -50,6 +50,13 @@ public class PeriodBalanceJpaEntity implements Persistable<PeriodBalanceJpaEntit
     @Column(name = "adjusting_credit", nullable = false, updatable = false)
     private long adjustingCredit;
 
+    /** 마감 분개 몫. 마감 분개 전에 만든 행은 0 이다 */
+    @Column(name = "closing_debit", nullable = false, updatable = false, columnDefinition = "bigint default 0 not null")
+    private long closingDebit;
+
+    @Column(name = "closing_credit", nullable = false, updatable = false, columnDefinition = "bigint default 0 not null")
+    private long closingCredit;
+
     @Column(name = "closing_balance", nullable = false, updatable = false)
     private long closingBalance;
 
@@ -57,7 +64,8 @@ public class PeriodBalanceJpaEntity implements Persistable<PeriodBalanceJpaEntit
     }
 
     PeriodBalanceJpaEntity(Long periodId, Long accountId, long openingBalance, long periodDebit, long periodCredit,
-                           long adjustingDebit, long adjustingCredit, long closingBalance) {
+                           long adjustingDebit, long adjustingCredit, long closingDebit, long closingCredit,
+                           long closingBalance) {
         this.periodId = periodId;
         this.accountId = accountId;
         this.openingBalance = openingBalance;
@@ -65,6 +73,8 @@ public class PeriodBalanceJpaEntity implements Persistable<PeriodBalanceJpaEntit
         this.periodCredit = periodCredit;
         this.adjustingDebit = adjustingDebit;
         this.adjustingCredit = adjustingCredit;
+        this.closingDebit = closingDebit;
+        this.closingCredit = closingCredit;
         this.closingBalance = closingBalance;
     }
 
@@ -110,6 +120,14 @@ public class PeriodBalanceJpaEntity implements Persistable<PeriodBalanceJpaEntit
 
     long getAdjustingCredit() {
         return adjustingCredit;
+    }
+
+    long getClosingDebit() {
+        return closingDebit;
+    }
+
+    long getClosingCredit() {
+        return closingCredit;
     }
 
     long getClosingBalance() {

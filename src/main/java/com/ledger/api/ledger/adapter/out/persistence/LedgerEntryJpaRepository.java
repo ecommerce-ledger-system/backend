@@ -34,23 +34,19 @@ interface LedgerEntryJpaRepository extends JpaRepository<LedgerEntryJpaEntity, L
             group by e.accountId, e.direction""")
     List<Object[]> sumByAccountAndDirection(@Param("eventType") LedgerEventType eventType);
 
-    /** effectiveAt 이 [from, to) 인 거래의 분개: [account_id, direction, sum(amount), sum(정리 분개 amount)] */
+    /** effectiveAt 이 [from, to) 인 거래의 분개: [account_id, direction, event_type, sum(amount)] */
     @Query("""
-            select e.accountId, e.direction, sum(e.amount),
-                   sum(case when t.eventType = :adjusting then e.amount else 0L end)
+            select e.accountId, e.direction, t.eventType, sum(e.amount)
             from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
             where t.effectiveAt >= :from and t.effectiveAt < :to
-            group by e.accountId, e.direction""")
-    List<Object[]> sumByAccountAndDirectionBetween(@Param("from") Instant from, @Param("to") Instant to,
-                                                   @Param("adjusting") LedgerEventType adjusting);
+            group by e.accountId, e.direction, t.eventType""")
+    List<Object[]> sumByAccountDirectionAndEventBetween(@Param("from") Instant from, @Param("to") Instant to);
 
-    /** effectiveAt 이 to 이전인 거래의 분개: [account_id, direction, sum(amount), sum(정리 분개 amount)] */
+    /** effectiveAt 이 to 이전인 거래의 분개: [account_id, direction, event_type, sum(amount)] */
     @Query("""
-            select e.accountId, e.direction, sum(e.amount),
-                   sum(case when t.eventType = :adjusting then e.amount else 0L end)
+            select e.accountId, e.direction, t.eventType, sum(e.amount)
             from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
             where t.effectiveAt < :to
-            group by e.accountId, e.direction""")
-    List<Object[]> sumByAccountAndDirectionBefore(@Param("to") Instant to,
-                                                  @Param("adjusting") LedgerEventType adjusting);
+            group by e.accountId, e.direction, t.eventType""")
+    List<Object[]> sumByAccountDirectionAndEventBefore(@Param("to") Instant to);
 }

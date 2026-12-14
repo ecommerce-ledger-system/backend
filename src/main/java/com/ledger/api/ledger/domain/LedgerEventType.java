@@ -2,8 +2,11 @@ package com.ledger.api.ledger.domain;
 
 import com.ledger.api.common.exception.InvalidInputException;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static com.ledger.api.ledger.domain.Posting.credit;
@@ -15,6 +18,7 @@ import static com.ledger.api.ledger.domain.SystemAccount.FEE_REVENUE;
 import static com.ledger.api.ledger.domain.SystemAccount.MOBILE_RECEIVABLE;
 import static com.ledger.api.ledger.domain.SystemAccount.ORDER_PAYMENT_HOLDING;
 import static com.ledger.api.ledger.domain.SystemAccount.ORDINARY_DEPOSIT;
+import static com.ledger.api.ledger.domain.SystemAccount.RETAINED_EARNINGS;
 
 /**
  * 원장에 기록하는 업무 이벤트와 분개 규칙. 계정과 차변·대변은 원장이 정한다 (부르는 쪽은 값만 넘긴다).
@@ -196,6 +200,38 @@ public enum LedgerEventType {
                     debit(system(type.debit()), input.amount()),
                     credit(system(type.credit()), input.amount()));
         }
+    },
+
+    /**
+     * 마감 분개: 기간 마감 때 원장이 직접 기록한다. 손익 계정(수익·비용) 잔액을 0 으로 만들고 그 차액(당기순이익)을
+     * 이익잉여금(3100)으로 넘긴다. 수익은 차변, 비용은 대변으로 잔액만큼 (잔액이 음수면 반대로),
+     * 순이익이면 3100 대변, 순손실이면 3100 차변.
+     */
+    CLOSING_ENTRY(false) {
+        @Override
+        public String validate(PostingInput input) {
+            List<ClosingLine> lines = input.closingLines();
+            if (lines == null || lines.isEmpty()) {
+                return "closingLines 가 필요합니다.";
+            }
+            Set<SystemAccount> seen = new HashSet<>();
+            for (ClosingLine line : lines) {
+                if (!ClosingLine.isIncomeStatementAccount(line.account().type())) {
+                    return "마감 분개는 수익·비용 계정만 마감합니다: " + line.account().code();
+                }
+                if (!seen.add(line.account())) {
+                    return "같은 계정이 두 번 있습니다: " + line.account().code();
+                }
+            }
+            long debit = closingPostings(lines).stream()
+                    .filter(p -> p.direction() == Direction.DEBIT).mapToLong(Posting::amount).sum();
+            return debit == input.amount() ? null : "amount 는 마감 분개의 차변 합(" + debit + ")이어야 합니다.";
+        }
+
+        @Override
+        public List<Posting> postings(PostingInput input) {
+            return closingPostings(input.closingLines());
+        }
     };
 
     private final boolean manual;
@@ -230,6 +266,31 @@ public enum LedgerEventType {
     public static String manualNames() {
         return Arrays.stream(values()).filter(LedgerEventType::isManual).map(Enum::name)
                 .collect(Collectors.joining(", "));
+    }
+
+    /** 손익 계정 잔액을 0 으로 만들고 순이익을 이익잉여금으로 넘기는 분개. 잔액이 모두 0 이면 빈 목록. */
+    static List<Posting> closingPostings(List<ClosingLine> lines) {
+        List<Posting> postings = new ArrayList<>();
+        long netIncome = 0;
+        for (ClosingLine line : lines) {
+            long balance = line.balance();
+            if (balance == 0) {
+                continue;
+            }
+            // 정상 잔액 방향의 반대쪽에 잔액만큼 기록하면 0 이 된다 (음수 잔액이면 같은 쪽).
+            Direction normal = line.account().normalBalance();
+            Direction side = balance > 0 ? normal.opposite() : normal;
+            postings.add(new Posting(system(line.account()), side, Math.abs(balance)));
+            netIncome = line.account().type() == AccountType.REVENUE
+                    ? Math.addExact(netIncome, balance)
+                    : Math.subtractExact(netIncome, balance);
+        }
+        if (netIncome > 0) {
+            postings.add(credit(system(RETAINED_EARNINGS), netIncome));
+        } else if (netIncome < 0) {
+            postings.add(debit(system(RETAINED_EARNINGS), -netIncome));
+        }
+        return postings;
     }
 
     private static AccountRef system(SystemAccount account) {

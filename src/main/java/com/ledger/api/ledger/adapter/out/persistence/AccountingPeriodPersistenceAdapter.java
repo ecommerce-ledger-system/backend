@@ -48,7 +48,8 @@ public class AccountingPeriodPersistenceAdapter implements AccountingPeriodRepos
     public List<PeriodBalance> findBalances(long periodId) {
         return balances.findByPeriodIdOrderByAccountIdAsc(periodId).stream()
                 .map(b -> new PeriodBalance(b.getAccountId(), b.getOpeningBalance(), b.getPeriodDebit(),
-                        b.getPeriodCredit(), b.getAdjustingDebit(), b.getAdjustingCredit(), b.getClosingBalance()))
+                        b.getPeriodCredit(), b.getAdjustingDebit(), b.getAdjustingCredit(), b.getClosingDebit(),
+                        b.getClosingCredit(), b.getClosingBalance()))
                 .toList();
     }
 
@@ -63,7 +64,8 @@ public class AccountingPeriodPersistenceAdapter implements AccountingPeriodRepos
         }
         balances.saveAllAndFlush(periodBalances.stream()
                 .map(b -> new PeriodBalanceJpaEntity(saved.getId(), b.accountId(), b.openingBalance(), b.periodDebit(),
-                        b.periodCredit(), b.adjustingDebit(), b.adjustingCredit(), b.closingBalance()))
+                        b.periodCredit(), b.adjustingDebit(), b.adjustingCredit(), b.closingDebit(), b.closingCredit(),
+                        b.closingBalance()))
                 .toList());
         return toDomain(saved);
     }

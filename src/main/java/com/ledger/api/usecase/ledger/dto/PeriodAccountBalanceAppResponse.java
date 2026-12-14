@@ -18,7 +18,10 @@ public record PeriodAccountBalanceAppResponse(
         long periodCredit,
         long adjustingDebit,
         long adjustingCredit,
+        long closingDebit,
+        long closingCredit,
         long unadjustedClosingBalance,
+        long preClosingBalance,
         long closingBalance
 ) {
     public static PeriodAccountBalanceAppResponse from(PeriodTrialBalance.Line line) {
@@ -26,7 +29,7 @@ public record PeriodAccountBalanceAppResponse(
         PeriodBalance b = line.balance();
         return new PeriodAccountBalanceAppResponse(a.getId(), a.getCode(), a.getName(), a.getType().name(),
                 a.getNormalBalance().name(), a.getOwnerType(), a.getOwnerId(), b.openingBalance(), b.periodDebit(),
-                b.periodCredit(), b.adjustingDebit(), b.adjustingCredit(), line.unadjustedClosingBalance(),
-                b.closingBalance());
+                b.periodCredit(), b.adjustingDebit(), b.adjustingCredit(), b.closingDebit(), b.closingCredit(),
+                line.unadjustedClosingBalance(), line.preClosingBalance(), b.closingBalance());
     }
 }

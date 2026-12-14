@@ -5,10 +5,13 @@ import com.ledger.api.ledger.application.port.out.LedgerAccountRepositoryPort;
 import com.ledger.api.ledger.application.port.out.LedgerTransactionRepositoryPort;
 import com.ledger.api.ledger.domain.AccountMovement;
 import com.ledger.api.ledger.domain.AccountingPeriod;
+import com.ledger.api.ledger.domain.ClosingLine;
+import com.ledger.api.ledger.domain.LedgerEventType;
 import com.ledger.api.ledger.domain.LedgerAccount;
 import com.ledger.api.ledger.domain.LedgerPeriodCloseRejectedException;
 import com.ledger.api.ledger.domain.PeriodBalance;
 import com.ledger.api.ledger.domain.PeriodTrialBalance;
+import com.ledger.api.ledger.domain.PostingInput;
 import com.ledger.api.ledger.domain.SystemAccount;
 import com.ledger.api.ledger.domain.SystemAccountMissingException;
 import org.slf4j.Logger;
@@ -20,6 +23,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.YearMonth;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -46,19 +51,23 @@ public class LedgerPeriodService {
     private final AccountingPeriodRepositoryPort periodRepository;
     private final LedgerAccountRepositoryPort accountRepository;
     private final LedgerTransactionRepositoryPort transactionRepository;
+    private final LedgerService ledgerService;
     private final Clock clock;
 
     public LedgerPeriodService(AccountingPeriodRepositoryPort periodRepository,
                                LedgerAccountRepositoryPort accountRepository,
-                               LedgerTransactionRepositoryPort transactionRepository, Clock clock) {
+                               LedgerTransactionRepositoryPort transactionRepository,
+                               LedgerService ledgerService, Clock clock) {
         this.periodRepository = periodRepository;
         this.accountRepository = accountRepository;
         this.transactionRepository = transactionRepository;
+        this.ledgerService = ledgerService;
         this.clock = clock;
     }
 
     /**
-     * 기간을 마감한다: 계정별 기초 잔액·분개 합계·기말 잔액을 저장하고, 이후 이 기간으로의 기록을 막는다.
+     * 기간을 마감한다: 마감 분개로 손익 계정을 이익잉여금(3100)으로 넘기고, 계정별 기초 잔액·분개 합계·기말 잔액을
+     * 저장하고, 이후 이 기간으로의 기록을 막는다.
      *
      * <p>동시에 기록 중인 거래와 겹치지 않도록 먼저 시스템 계정 잔액을 모두 잠근다. 모든 분개 규칙은 시스템 계정을
      * 하나 이상 쓰므로, 잠근 뒤에는 커밋 안 된 기록이 없고 새 기록은 마감이 끝날 때까지 기다린다.
@@ -85,6 +94,8 @@ public class LedgerPeriodService {
         });
 
         Map<Long, Long> opening = latest.map(this::closingBalancesOf).orElse(Map.of());
+        postClosingEntry(period, compute(opening,
+                transactionRepository.sumByAccount(period.getStartAt(), period.getEndAt())));
         List<PeriodBalance> balances = compute(opening,
                 transactionRepository.sumByAccount(period.getStartAt(), period.getEndAt()));
         AccountingPeriod saved = periodRepository.saveClosed(period, balances);
@@ -137,6 +148,32 @@ public class LedgerPeriodService {
             accountRepository.lockBalance(id)
                     .orElseThrow(() -> new SystemAccountMissingException("잔액 account_id=" + id));
         }
+    }
+
+    /**
+     * 마감 분개: 마감 직전 손익 계정 잔액을 0 으로 만들고 순이익을 이익잉여금으로 넘긴다. 잔액이 모두 0 이면 기록하지 않는다.
+     * 기간의 마지막 순간(끝 1µs 전)으로 기록해 이 기간에 들어가게 한다. 마감선 확인은 아직 이 기간을 막지 않는다.
+     */
+    private void postClosingEntry(AccountingPeriod period, List<PeriodBalance> preClosing) {
+        Map<Long, LedgerAccount> accounts = accountsOf(
+                preClosing.stream().map(PeriodBalance::accountId).collect(Collectors.toSet()), List.of());
+        List<ClosingLine> lines = new ArrayList<>();
+        for (PeriodBalance balance : preClosing) {
+            LedgerAccount account = accounts.get(balance.accountId());
+            if (balance.closingBalance() != 0 && ClosingLine.isIncomeStatementAccount(account.getType())) {
+                // 손익 계정은 모두 시스템 계정이다
+                SystemAccount system = SystemAccount.ofCode(account.getCode()).orElseThrow(() ->
+                        new SystemAccountMissingException("손익 계정이 시스템 계정이 아닙니다: " + account.getCode()));
+                lines.add(new ClosingLine(system, balance.closingBalance()));
+            }
+        }
+        if (lines.isEmpty()) {
+            return;
+        }
+        String key = "period:" + period.getCode();
+        ledgerService.post(new LedgerPostCommand(LedgerEventType.CLOSING_ENTRY, key, key,
+                period.getEndAt().minus(1, ChronoUnit.MICROS), PostingInput.closing(lines),
+                period.getCode() + " 마감 분개"));
     }
 
     private Map<Long, Long> closingBalancesOf(AccountingPeriod period) {

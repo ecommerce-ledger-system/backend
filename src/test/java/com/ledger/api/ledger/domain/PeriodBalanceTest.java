@@ -20,7 +20,7 @@ class PeriodBalanceTest {
     @Test
     @DisplayName("대변 계정: 기말 = 기초 + 대변 - 차변")
     void creditAccount() {
-        PeriodBalance b = PeriodBalance.of(MEMBER, 1_000, new AccountMovement(20L, 300, 2_000, 0, 0));
+        PeriodBalance b = PeriodBalance.of(MEMBER, 1_000, new AccountMovement(20L, 300, 2_000, 0, 0, 0, 0));
 
         assertThat(b.closingBalance()).isEqualTo(2_700);
         assertThat(b.isEmpty()).isFalse();
@@ -29,10 +29,28 @@ class PeriodBalanceTest {
     @Test
     @DisplayName("수정 전 기말 잔액은 결산 정리 분개 몫을 뺀 잔액이다")
     void unadjusted() {
-        PeriodBalance b = PeriodBalance.of(EXPENSE, 500, new AccountMovement(5L, 1_700, 0, 1_200, 0));
+        PeriodBalance b = PeriodBalance.of(EXPENSE, 500, new AccountMovement(5L, 1_700, 0, 1_200, 0, 0, 0));
 
         assertThat(b.closingBalance()).isEqualTo(2_200);
         assertThat(new PeriodTrialBalance.Line(EXPENSE, b).unadjustedClosingBalance()).isEqualTo(1_000);
+    }
+
+    @Test
+    @DisplayName("마감 분개 후 손익 계정 기말 잔액은 0, 마감 분개 전 잔액은 그 기간 손익이다")
+    void closed() {
+        // 비용 1,700 (그중 정리 분개 1,200) → 마감 분개 대변 1,700
+        PeriodBalance b = PeriodBalance.of(EXPENSE, 0, new AccountMovement(5L, 1_700, 1_700, 1_200, 0, 0, 1_700));
+        PeriodTrialBalance.Line line = new PeriodTrialBalance.Line(EXPENSE, b);
+
+        assertThat(b.closingBalance()).isZero();
+        assertThat(line.preClosingBalance()).isEqualTo(1_700);
+        assertThat(line.unadjustedClosingBalance()).isEqualTo(500);
+    }
+
+    @Test
+    void closingCannotExceedTotal() {
+        assertThatThrownBy(() -> new AccountMovement(5L, 100, 0, 50, 0, 60, 0))
+                .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
@@ -40,7 +58,7 @@ class PeriodBalanceTest {
     void empty() {
         assertThat(PeriodBalance.of(MEMBER, 0, AccountMovement.none(20L)).isEmpty()).isTrue();
         // 분개가 서로 상쇄돼 잔액 0 이어도 분개가 있었으면 남긴다
-        assertThat(PeriodBalance.of(MEMBER, 0, new AccountMovement(20L, 100, 100, 0, 0)).isEmpty()).isFalse();
+        assertThat(PeriodBalance.of(MEMBER, 0, new AccountMovement(20L, 100, 100, 0, 0, 0, 0)).isEmpty()).isFalse();
     }
 
     @Test
@@ -51,7 +69,7 @@ class PeriodBalanceTest {
 
     @Test
     void adjustingCannotExceedTotal() {
-        assertThatThrownBy(() -> new AccountMovement(5L, 100, 0, 200, 0))
+        assertThatThrownBy(() -> new AccountMovement(5L, 100, 0, 200, 0, 0, 0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }
