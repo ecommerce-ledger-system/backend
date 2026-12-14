@@ -33,4 +33,7 @@ public interface AccountingPeriodRepositoryPort {
      * @throws com.ledger.api.ledger.domain.LedgerConcurrentModificationException 같은 기간이 동시에 마감된 경우
      */
     AccountingPeriod saveClosed(AccountingPeriod period, List<PeriodBalance> balances);
+
+    /** 마감 취소: 기간과 그 기간 잔액을 지운다. 지운 뒤에는 마감선이 직전 마감 기간의 끝으로 돌아간다. */
+    void deleteClosed(AccountingPeriod period);
 }

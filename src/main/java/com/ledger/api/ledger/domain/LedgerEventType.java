@@ -232,6 +232,23 @@ public enum LedgerEventType {
         public List<Posting> postings(PostingInput input) {
             return closingPostings(input.closingLines());
         }
+    },
+
+    /**
+     * 역분개: 기록된 거래의 분개를 차변·대변만 바꿔 같은 금액으로 다시 기록해 그 거래를 없앤다.
+     * 분개 규칙이 아니라 원 거래로 만든다 ({@link LedgerTransaction#reversalOf}). eventId 는 원 거래 id 라
+     * 한 거래는 한 번만 역분개된다. 기간 집계에서는 원 거래와 같은 종류(결산 정리·마감 분개)로 센다.
+     */
+    REVERSAL(false) {
+        @Override
+        public String validate(PostingInput input) {
+            return "역분개는 원 거래로만 만듭니다.";
+        }
+
+        @Override
+        public List<Posting> postings(PostingInput input) {
+            throw new UnsupportedOperationException("역분개는 원 거래로만 만듭니다.");
+        }
     };
 
     private final boolean manual;

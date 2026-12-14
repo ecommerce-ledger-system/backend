@@ -54,6 +54,13 @@ public class AccountingPeriodPersistenceAdapter implements AccountingPeriodRepos
     }
 
     @Override
+    public void deleteClosed(AccountingPeriod period) {
+        balances.deleteByPeriodId(period.getId());
+        periods.deleteById(period.getId());
+        periods.flush();
+    }
+
+    @Override
     public AccountingPeriod saveClosed(AccountingPeriod period, List<PeriodBalance> periodBalances) {
         AccountingPeriodJpaEntity saved;
         try {

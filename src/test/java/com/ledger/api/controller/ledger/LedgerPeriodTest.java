@@ -17,6 +17,7 @@ import org.junit.jupiter.api.TestMethodOrder;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
@@ -34,6 +35,8 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.hasItem;
+import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -178,16 +181,76 @@ class LedgerPeriodTest {
 
     @Test
     @Order(2)
+    @DisplayName("마감 취소: 최근 기간부터, 마감 분개를 역분개해 손익을 되살리고, 다시 기록·마감할 수 있다")
+    void reopenFlow() throws Exception {
+        // 마감된 기간: 2001-03, 2001-04, 2001-06 (closeFlow)
+        reopen("2001-04").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("2001-06")));
+        reopen("2001-05").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("마감되지 않았습니다")));
+
+        reopen("2001-06").andExpect(status().isOk()).andExpect(jsonPath("$.closed").value(false));
+        reopen("2001-04").andExpect(status().isOk());
+        Map<String, Map<String, Object>> march = lines(reopen("2001-03").andExpect(status().isOk())
+                .andExpect(jsonPath("$.closed").value(false))
+                .andExpect(jsonPath("$.netIncome").value(1_800)));
+        // 마감 분개와 그 역분개가 상쇄돼 손익 계정 잔액이 되살아난다
+        assertThat(num(march, "4100", "closingBalance")).isEqualTo(3_000);
+        assertThat(num(march, "4100", "preClosingBalance")).isEqualTo(3_000);
+        assertThat(num(march, "5100", "closingBalance")).isEqualTo(1_200);
+        assertThat(num(march, "3100", "closingBalance")).isZero();
+        mockMvc.perform(get("/api/v1/ledger/periods"))
+                .andExpect(jsonPath("$[*].period", not(hasItem("2001-03"))));
+
+        // 다시 열렸으니 3월로 기록하고 역분개할 수 있다. 역분개는 정리 분개 몫으로 센다.
+        long adjusting = transactionId(adjust("2001-03-20T10:00:00+09:00", 400, "ACCRUED_EXPENSE")
+                .andExpect(status().isCreated()));
+        reverse(adjusting, "{\"effectiveAt\": \"2001-03-21T10:00:00+09:00\"}").andExpect(status().isCreated());
+        // 마감 분개는 API 로 되돌릴 수 없다
+        long closingEntry = transactionId(mockMvc.perform(get("/api/v1/ledger/transactions")
+                .param("referenceId", "period:2001-03").param("eventType", "CLOSING_ENTRY")), "$.content[0].transactionId");
+        reverse(closingEntry, "{}").andExpect(status().isBadRequest());
+
+        // 다시 마감: 마감 분개를 새 차수로 기록한다
+        march = lines(close("2001-03").andExpect(status().isOk()).andExpect(jsonPath("$.netIncome").value(1_800)));
+        assertThat(num(march, "4100", "closingBalance")).isZero();
+        assertThat(num(march, "4100", "preClosingBalance")).isEqualTo(3_000);
+        assertThat(num(march, "5100", "closingBalance")).isZero();
+        assertThat(num(march, "5100", "preClosingBalance")).isEqualTo(1_200);
+        assertThat(num(march, "5100", "adjustingDebit")).isEqualTo(1_600);
+        assertThat(num(march, "5100", "adjustingCredit")).isEqualTo(400);
+        assertThat(num(march, "5100", "unadjustedClosingBalance")).isZero();
+        assertThat(num(march, "3100", "closingBalance")).isEqualTo(1_800);
+        assertThat(num(march, "3100", "preClosingBalance")).isZero();
+        mockMvc.perform(get("/api/v1/ledger/transactions").param("referenceId", "period:2001-03"))
+                .andExpect(jsonPath("$.content.length()").value(3))
+                .andExpect(jsonPath("$.content[0].eventType").value("CLOSING_ENTRY"))
+                .andExpect(jsonPath("$.content[0].eventId").value("period:2001-03:2"))
+                .andExpect(jsonPath("$.content[1].eventType").value("REVERSAL"))
+                .andExpect(jsonPath("$.content[2].eventId").value("period:2001-03:1"));
+
+        // 마감된 기간 날짜로는 역분개할 수 없다
+        long charged = transactionId(charge("2001-04-10T10:00:00+09:00", 200).andExpect(status().isCreated()));
+        close("2001-04").andExpect(status().isOk());
+        close("2001-06").andExpect(status().isOk());
+        reverse(charged, "{\"effectiveAt\": \"2001-04-20T10:00:00+09:00\"}").andExpect(status().isConflict());
+        Map<String, Map<String, Object>> april = lines(trialBalance("2001-04"));
+        assertThat(num(april, memberCode, "closingBalance")).isEqualTo(200);
+    }
+
+    @Test
+    @Order(3)
     @DisplayName("형식이 틀린 기간은 400, 끝나지 않은 기간 마감은 409")
     void invalid() throws Exception {
         close("2001-13").andExpect(status().isBadRequest());
         trialBalance("abc").andExpect(status().isBadRequest());
         close("2999-01").andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value(containsString("아직 끝나지 않았습니다")));
+        reopen("2001-13").andExpect(status().isBadRequest());
     }
 
     @Test
-    @Order(3)
+    @Order(4)
     @DisplayName("기록과 마감이 동시에 들어와도 커밋된 기록은 모두 기간 잔액에 들어가고, 마감 뒤에는 기록되지 않는다")
     void concurrentPostAndClose() throws Exception {
         int threads = 16;
@@ -253,6 +316,24 @@ class LedgerPeriodTest {
 
     private ResultActions close(String period) throws Exception {
         return mockMvc.perform(post("/api/v1/ledger/periods/{period}/close", period));
+    }
+
+    private ResultActions reopen(String period) throws Exception {
+        return mockMvc.perform(post("/api/v1/ledger/periods/{period}/reopen", period));
+    }
+
+    private ResultActions reverse(long transactionId, String json) throws Exception {
+        return mockMvc.perform(post("/api/v1/ledger/transactions/{id}/reverse", transactionId)
+                .contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private static long transactionId(ResultActions result) throws Exception {
+        return transactionId(result, "$.transactionId");
+    }
+
+    private static long transactionId(ResultActions result, String path) throws Exception {
+        String body = result.andReturn().getResponse().getContentAsString();
+        return ((Number) JsonPath.read(body, path)).longValue();
     }
 
     private ResultActions trialBalance(String period) throws Exception {

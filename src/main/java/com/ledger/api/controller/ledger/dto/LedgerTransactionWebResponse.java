@@ -16,11 +16,12 @@ public record LedgerTransactionWebResponse(
         @Schema(description = "업무상 발생 시각") Instant effectiveAt,
         @Schema(description = "원장에 기록한 시각") Instant recordedAt,
         @Schema(description = "메모 (없으면 null)") String memo,
+        @Schema(description = "역분개(REVERSAL)면 원 거래 id, 아니면 null") Long reversalOf,
         List<LedgerEntryWebResponse> entries
 ) {
     public static LedgerTransactionWebResponse from(LedgerTransactionAppResponse r) {
         return new LedgerTransactionWebResponse(r.transactionId(), r.eventType(), r.eventId(), r.referenceId(),
-                r.effectiveAt(), r.recordedAt(), r.memo(),
+                r.effectiveAt(), r.recordedAt(), r.memo(), r.reversalOf(),
                 r.entries().stream().map(LedgerEntryWebResponse::from).toList());
     }
 }

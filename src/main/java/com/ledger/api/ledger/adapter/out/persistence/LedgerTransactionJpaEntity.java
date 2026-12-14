@@ -49,17 +49,22 @@ public class LedgerTransactionJpaEntity {
     @Column(updatable = false, length = 200)
     private String memo;
 
+    /** 역분개면 원 거래 id (같은 거래의 역분개는 (REVERSAL, 원 거래 id) 유일 제약으로 하나뿐이다) */
+    @Column(name = "reversal_of", updatable = false)
+    private Long reversalOf;
+
     protected LedgerTransactionJpaEntity() {
     }
 
     LedgerTransactionJpaEntity(LedgerEventType eventType, String eventId, String referenceId, Instant effectiveAt,
-                               Instant recordedAt, String memo) {
+                               Instant recordedAt, String memo, Long reversalOf) {
         this.eventType = eventType;
         this.eventId = eventId;
         this.referenceId = referenceId;
         this.effectiveAt = effectiveAt;
         this.recordedAt = recordedAt;
         this.memo = memo;
+        this.reversalOf = reversalOf;
     }
 
     Long getId() {
@@ -88,5 +93,9 @@ public class LedgerTransactionJpaEntity {
 
     String getMemo() {
         return memo;
+    }
+
+    Long getReversalOf() {
+        return reversalOf;
     }
 }

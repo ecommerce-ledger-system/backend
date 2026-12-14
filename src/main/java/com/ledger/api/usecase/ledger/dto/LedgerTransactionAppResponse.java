@@ -19,6 +19,7 @@ public record LedgerTransactionAppResponse(
         Instant effectiveAt,
         Instant recordedAt,
         String memo,
+        Long reversalOf,
         List<LedgerEntryAppResponse> entries
 ) {
     /**
@@ -32,7 +33,7 @@ public record LedgerTransactionAppResponse(
         Map<Long, LedgerAccount> accounts = ids.isEmpty() ? Map.of() : accountsById.apply(ids);
         return transactions.stream().map(t -> new LedgerTransactionAppResponse(
                 t.getId(), t.getEventType().name(), t.getEventId(), t.getReferenceId(), t.getEffectiveAt(),
-                t.getRecordedAt(), t.getMemo(),
+                t.getRecordedAt(), t.getMemo(), t.getReversalOf(),
                 t.getEntries().stream()
                         .map(e -> LedgerEntryAppResponse.from(e, accounts.get(e.getAccountId())))
                         .toList()

@@ -48,6 +48,17 @@ class PeriodBalanceTest {
     }
 
     @Test
+    @DisplayName("역분개는 원 거래 종류로 센다: 정리 분개의 역분개는 정리 분개 몫, 마감 분개의 역분개는 마감 분개 몫")
+    void reversalCategory() {
+        assertThat(AccountMovement.of(5L, Direction.CREDIT, 300, LedgerEventType.REVERSAL, LedgerEventType.ADJUSTING_ENTRY))
+                .isEqualTo(new AccountMovement(5L, 0, 300, 0, 300, 0, 0));
+        assertThat(AccountMovement.of(5L, Direction.DEBIT, 300, LedgerEventType.REVERSAL, LedgerEventType.CLOSING_ENTRY))
+                .isEqualTo(new AccountMovement(5L, 300, 0, 0, 0, 300, 0));
+        assertThat(AccountMovement.of(5L, Direction.DEBIT, 300, LedgerEventType.REVERSAL, LedgerEventType.DEPOSIT_CHARGED))
+                .isEqualTo(new AccountMovement(5L, 300, 0, 0, 0, 0, 0));
+    }
+
+    @Test
     void closingCannotExceedTotal() {
         assertThatThrownBy(() -> new AccountMovement(5L, 100, 0, 50, 0, 60, 0))
                 .isInstanceOf(IllegalArgumentException.class);

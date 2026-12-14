@@ -26,8 +26,17 @@ public record AccountMovement(long accountId, long debit, long credit, long adju
         return new AccountMovement(accountId, 0, 0, 0, 0, 0, 0);
     }
 
-    /** 한 분개를 이벤트 종류에 따라 나눠 담는다 */
-    public static AccountMovement of(long accountId, Direction direction, long amount, LedgerEventType eventType) {
+    /**
+     * 한 분개를 이벤트 종류에 따라 나눠 담는다. 역분개는 원 거래의 종류로 센다
+     * (결산 정리 분개의 역분개는 정리 분개 몫, 마감 분개의 역분개는 마감 분개 몫).
+     *
+     * @param reversedEventType 역분개면 원 거래의 종류, 아니면 null
+     */
+    public static AccountMovement of(long accountId, Direction direction, long amount, LedgerEventType eventType,
+                                     LedgerEventType reversedEventType) {
+        if (eventType == LedgerEventType.REVERSAL && reversedEventType != null) {
+            eventType = reversedEventType;
+        }
         long adjusting = eventType == LedgerEventType.ADJUSTING_ENTRY ? amount : 0;
         long closing = eventType == LedgerEventType.CLOSING_ENTRY ? amount : 0;
         return direction == Direction.DEBIT

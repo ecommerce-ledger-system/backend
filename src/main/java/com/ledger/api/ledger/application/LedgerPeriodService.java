@@ -1,5 +1,6 @@
 package com.ledger.api.ledger.application;
 
+import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.ledger.application.port.out.AccountingPeriodRepositoryPort;
 import com.ledger.api.ledger.application.port.out.LedgerAccountRepositoryPort;
 import com.ledger.api.ledger.application.port.out.LedgerTransactionRepositoryPort;
@@ -9,6 +10,7 @@ import com.ledger.api.ledger.domain.ClosingLine;
 import com.ledger.api.ledger.domain.LedgerEventType;
 import com.ledger.api.ledger.domain.LedgerAccount;
 import com.ledger.api.ledger.domain.LedgerPeriodCloseRejectedException;
+import com.ledger.api.ledger.domain.LedgerTransaction;
 import com.ledger.api.ledger.domain.PeriodBalance;
 import com.ledger.api.ledger.domain.PeriodTrialBalance;
 import com.ledger.api.ledger.domain.PostingInput;
@@ -104,6 +106,36 @@ public class LedgerPeriodService {
     }
 
     /**
+     * 가장 최근에 마감한 기간의 마감을 취소한다: 저장한 기간 잔액과 기간을 지우고, 마감 분개를 역분개해 손익 계정 잔액을
+     * 되살린다. 역분개는 마감 분개와 같은 시각(기간 끝 1µs 전)이라 그 기간 안에서 상쇄된다. 이후 그 기간으로 다시 기록할 수
+     * 있고, 다시 마감하면 마감 분개를 새로 기록한다.
+     *
+     * <p>마감과 같은 이유로 시스템 계정 잔액을 모두 잠그고 진행한다. 앞 기간은 취소할 수 없다 — 뒤 기간의 기초 잔액이 그
+     * 기간의 기말 잔액이기 때문이다. 최근 것부터 차례로 취소한다.
+     *
+     * @throws LedgerPeriodCloseRejectedException 마감되지 않은 기간, 가장 최근에 마감한 기간이 아닌 경우
+     */
+    public PeriodTrialBalance reopen(YearMonth month) {
+        lockSystemBalances();
+        AccountingPeriod period = periodRepository.findByMonth(month).orElseThrow(() ->
+                new LedgerPeriodCloseRejectedException(month + " 기간은 마감되지 않았습니다."));
+        AccountingPeriod latest = periodRepository.findLatestClosed().orElseThrow();
+        if (!latest.getId().equals(period.getId())) {
+            throw new LedgerPeriodCloseRejectedException("가장 최근에 마감한 기간(" + latest.getCode()
+                    + ")부터 차례로 마감을 취소하세요.");
+        }
+        // 먼저 지워야 마감선이 물러나 이 기간 날짜로 역분개를 기록할 수 있다.
+        periodRepository.deleteClosed(period);
+        List<LedgerTransaction> closingEntries = closingEntriesOf(period);
+        for (LedgerTransaction closing : closingEntries) {
+            // 이미 역분개한 마감 분개(앞선 마감 취소)는 그대로 돌려받는다.
+            ledgerService.reverse(closing.getId(), closing.getEffectiveAt(), period.getCode() + " 마감 취소");
+        }
+        log.info("ledger period reopened: period={}, closingEntries={}", period.getCode(), closingEntries.size());
+        return trialBalance(month);
+    }
+
+    /**
      * 기간 시산표. 마감된 기간은 저장된 잔액을, 아니면 직전 마감 잔액과 분개로 그때그때 계산한다.
      */
     public PeriodTrialBalance trialBalance(YearMonth month) {
@@ -170,10 +202,22 @@ public class LedgerPeriodService {
         if (lines.isEmpty()) {
             return;
         }
-        String key = "period:" + period.getCode();
-        ledgerService.post(new LedgerPostCommand(LedgerEventType.CLOSING_ENTRY, key, key,
+        // 마감 취소 뒤 다시 마감할 수 있으므로 eventId 에 차수를 붙인다 (period:2026-11:1, :2, ...).
+        String reference = referenceOf(period);
+        String eventId = reference + ":" + (closingEntriesOf(period).size() + 1);
+        ledgerService.post(new LedgerPostCommand(LedgerEventType.CLOSING_ENTRY, eventId, reference,
                 period.getEndAt().minus(1, ChronoUnit.MICROS), PostingInput.closing(lines),
                 period.getCode() + " 마감 분개"));
+    }
+
+    private static String referenceOf(AccountingPeriod period) {
+        return "period:" + period.getCode();
+    }
+
+    /** 이 기간의 마감 분개들 (마감 취소 뒤 다시 마감하면 여럿이다) */
+    private List<LedgerTransaction> closingEntriesOf(AccountingPeriod period) {
+        return ledgerService.findTransactions(referenceOf(period), LedgerEventType.CLOSING_ENTRY,
+                PageQuery.of(0, 100)).content();
     }
 
     private Map<Long, Long> closingBalancesOf(AccountingPeriod period) {

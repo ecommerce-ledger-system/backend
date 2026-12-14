@@ -41,12 +41,18 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
     }
 
     @Override
+    public Optional<LedgerTransaction> findById(long transactionId) {
+        return transactions.findById(transactionId)
+                .map(t -> LedgerMapper.toDomain(t, entries.findByTransactionIdInOrderByIdAsc(List.of(t.getId()))));
+    }
+
+    @Override
     public LedgerTransaction save(LedgerTransaction transaction) {
         LedgerTransactionJpaEntity saved;
         try {
             saved = transactions.saveAndFlush(new LedgerTransactionJpaEntity(transaction.getEventType(),
                     transaction.getEventId(), transaction.getReferenceId(), transaction.getEffectiveAt(),
-                    transaction.getRecordedAt(), transaction.getMemo()));
+                    transaction.getRecordedAt(), transaction.getMemo(), transaction.getReversalOf()));
         } catch (DataIntegrityViolationException e) {
             throw new LedgerConcurrentModificationException(
                     transaction.getEventType() + " " + transaction.getEventId(), e);
@@ -100,8 +106,8 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
         Map<Long, AccountMovement> sums = new TreeMap<>();
         for (Object[] row : rows) {
             long accountId = (Long) row[0];
-            AccountMovement part = AccountMovement.of(accountId, (Direction) row[1], ((Number) row[3]).longValue(),
-                    (LedgerEventType) row[2]);
+            AccountMovement part = AccountMovement.of(accountId, (Direction) row[1], ((Number) row[4]).longValue(),
+                    (LedgerEventType) row[2], (LedgerEventType) row[3]);
             sums.merge(accountId, part, AccountMovement::plus);
         }
         return List.copyOf(sums.values());

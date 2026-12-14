@@ -26,27 +26,30 @@ interface LedgerEntryJpaRepository extends JpaRepository<LedgerEntryJpaEntity, L
             countQuery = "select count(e) from LedgerEntryJpaEntity e where e.accountId = :accountId")
     Page<AccountEntryLine> findLinesOfAccount(@Param("accountId") Long accountId, Pageable pageable);
 
-    /** [account_id, direction, sum(amount)] */
+    /** 이 이벤트와 그 역분개의 분개: [account_id, direction, sum(amount)] */
     @Query("""
             select e.accountId, e.direction, sum(e.amount)
             from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
-            where t.eventType = :eventType
+                 left join LedgerTransactionJpaEntity o on o.id = t.reversalOf
+            where t.eventType = :eventType or o.eventType = :eventType
             group by e.accountId, e.direction""")
     List<Object[]> sumByAccountAndDirection(@Param("eventType") LedgerEventType eventType);
 
-    /** effectiveAt 이 [from, to) 인 거래의 분개: [account_id, direction, event_type, sum(amount)] */
+    /** effectiveAt 이 [from, to) 인 거래의 분개: [account_id, direction, event_type, 역분개한 원 거래 event_type, sum(amount)] */
     @Query("""
-            select e.accountId, e.direction, t.eventType, sum(e.amount)
+            select e.accountId, e.direction, t.eventType, o.eventType, sum(e.amount)
             from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
+                 left join LedgerTransactionJpaEntity o on o.id = t.reversalOf
             where t.effectiveAt >= :from and t.effectiveAt < :to
-            group by e.accountId, e.direction, t.eventType""")
+            group by e.accountId, e.direction, t.eventType, o.eventType""")
     List<Object[]> sumByAccountDirectionAndEventBetween(@Param("from") Instant from, @Param("to") Instant to);
 
-    /** effectiveAt 이 to 이전인 거래의 분개: [account_id, direction, event_type, sum(amount)] */
+    /** effectiveAt 이 to 이전인 거래의 분개: [account_id, direction, event_type, 역분개한 원 거래 event_type, sum(amount)] */
     @Query("""
-            select e.accountId, e.direction, t.eventType, sum(e.amount)
+            select e.accountId, e.direction, t.eventType, o.eventType, sum(e.amount)
             from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
+                 left join LedgerTransactionJpaEntity o on o.id = t.reversalOf
             where t.effectiveAt < :to
-            group by e.accountId, e.direction, t.eventType""")
+            group by e.accountId, e.direction, t.eventType, o.eventType""")
     List<Object[]> sumByAccountDirectionAndEventBefore(@Param("to") Instant to);
 }

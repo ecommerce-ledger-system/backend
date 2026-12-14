@@ -9,9 +9,12 @@ import com.ledger.api.controller.ledger.dto.LedgerAccountWebResponse;
 import com.ledger.api.controller.ledger.dto.LedgerTransactionWebResponse;
 import com.ledger.api.controller.ledger.dto.PeriodTrialBalanceWebResponse;
 import com.ledger.api.controller.ledger.dto.PostLedgerTransactionWebRequest;
+import com.ledger.api.controller.ledger.dto.ReverseLedgerTransactionWebRequest;
 import com.ledger.api.usecase.ledger.CloseAccountingPeriodUseCase;
 import com.ledger.api.usecase.ledger.PostLedgerTransactionUseCase;
 import com.ledger.api.usecase.ledger.ReadLedgerUseCase;
+import com.ledger.api.usecase.ledger.ReopenAccountingPeriodUseCase;
+import com.ledger.api.usecase.ledger.ReverseLedgerTransactionUseCase;
 import com.ledger.api.usecase.ledger.dto.PostLedgerTransactionAppResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -44,12 +47,18 @@ public class LedgerController {
     private final PostLedgerTransactionUseCase postUseCase;
     private final ReadLedgerUseCase readUseCase;
     private final CloseAccountingPeriodUseCase closePeriodUseCase;
+    private final ReverseLedgerTransactionUseCase reverseUseCase;
+    private final ReopenAccountingPeriodUseCase reopenPeriodUseCase;
 
     public LedgerController(PostLedgerTransactionUseCase postUseCase, ReadLedgerUseCase readUseCase,
-                            CloseAccountingPeriodUseCase closePeriodUseCase) {
+                            CloseAccountingPeriodUseCase closePeriodUseCase,
+                            ReverseLedgerTransactionUseCase reverseUseCase,
+                            ReopenAccountingPeriodUseCase reopenPeriodUseCase) {
         this.postUseCase = postUseCase;
         this.readUseCase = readUseCase;
         this.closePeriodUseCase = closePeriodUseCase;
+        this.reverseUseCase = reverseUseCase;
+        this.reopenPeriodUseCase = reopenPeriodUseCase;
     }
 
     @Operation(summary = "원장 거래 목록", description = "분개 포함, 최신 순. referenceId(예: order:1), eventType(예: ADJUSTING_ENTRY)으로 거를 수 있다.")
@@ -84,6 +93,31 @@ public class LedgerController {
     @PostMapping("/transactions")
     public ResponseEntity<LedgerTransactionWebResponse> post(@Valid @RequestBody PostLedgerTransactionWebRequest request) {
         PostLedgerTransactionAppResponse result = postUseCase.post(request.toAppRequest());
+        return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
+                .body(LedgerTransactionWebResponse.from(result.transaction()));
+    }
+
+    @Operation(summary = "역분개",
+            description = "거래의 분개를 차변·대변만 바꿔 같은 금액으로 기록(REVERSAL)해 그 거래를 되돌린다. "
+                    + "API 로 기록한 거래(DEPOSIT_CHARGED, ADJUSTING_ENTRY)만 받는다. 한 거래는 한 번만 역분개되며, "
+                    + "처음이면 201, 이미 역분개했으면 200 으로 그 역분개를 돌려준다. 원 거래가 마감된 기간이어도 된다 "
+                    + "(역분개의 effectiveAt 은 열린 기간이어야 한다).")
+    @ApiResponses({
+            @ApiResponse(responseCode = "201", description = "역분개함"),
+            @ApiResponse(responseCode = "200", description = "이미 역분개한 거래"),
+            @ApiResponse(responseCode = "400", description = "API 로 되돌릴 수 없는 거래 (주문 거래, 마감 분개, 역분개)",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class))),
+            @ApiResponse(responseCode = "404", description = "없는 거래",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class))),
+            @ApiResponse(responseCode = "409", description = "effectiveAt 이 마감된 기간, 회원 예치금 부족",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class)))
+    })
+    @PostMapping("/transactions/{transactionId}/reverse")
+    public ResponseEntity<LedgerTransactionWebResponse> reverse(
+            @PathVariable long transactionId,
+            @Valid @RequestBody(required = false) ReverseLedgerTransactionWebRequest request) {
+        ReverseLedgerTransactionWebRequest body = request == null ? new ReverseLedgerTransactionWebRequest(null, null) : request;
+        PostLedgerTransactionAppResponse result = reverseUseCase.reverse(body.toAppRequest(transactionId));
         return ResponseEntity.status(result.created() ? HttpStatus.CREATED : HttpStatus.OK)
                 .body(LedgerTransactionWebResponse.from(result.transaction()));
     }
@@ -129,6 +163,21 @@ public class LedgerController {
     @PostMapping("/periods/{period}/close")
     public PeriodTrialBalanceWebResponse closePeriod(@Parameter(example = "2026-11") @PathVariable String period) {
         return PeriodTrialBalanceWebResponse.from(closePeriodUseCase.close(period));
+    }
+
+    @Operation(summary = "기간 마감 취소",
+            description = "가장 최근에 마감한 기간의 마감을 취소한다. 저장한 기간 잔액을 지우고, 마감 분개가 있으면 "
+                    + "역분개해 손익 계정 잔액을 되살린다. 그 기간으로 다시 기록할 수 있고, 다시 마감할 수 있다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "마감 취소됨. 다시 열린 그 기간의 시산표"),
+            @ApiResponse(responseCode = "400", description = "기간 형식이 틀림",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class))),
+            @ApiResponse(responseCode = "409", description = "마감되지 않은 기간, 가장 최근에 마감한 기간이 아님",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class)))
+    })
+    @PostMapping("/periods/{period}/reopen")
+    public PeriodTrialBalanceWebResponse reopenPeriod(@Parameter(example = "2026-11") @PathVariable String period) {
+        return PeriodTrialBalanceWebResponse.from(reopenPeriodUseCase.reopen(period));
     }
 
     @Operation(summary = "회원 계정 (예치금)", description = "잔액 포함. 아직 계정이 없으면 404")

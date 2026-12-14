@@ -21,8 +21,8 @@ class LedgerEventTypeTest {
             new PostingInput(10_000L, 1_000L, 2L, 1L, 3L, AdjustmentType.ACCRUED_EXPENSE, CLOSING);
 
     @ParameterizedTest
-    @EnumSource(LedgerEventType.class)
-    @DisplayName("모든 이벤트는 필요한 값이 있으면 차변 합과 대변 합이 같다")
+    @EnumSource(value = LedgerEventType.class, mode = EnumSource.Mode.EXCLUDE, names = "REVERSAL")
+    @DisplayName("모든 이벤트는 필요한 값이 있으면 차변 합과 대변 합이 같다 (역분개는 원 거래로 만든다)")
     void balanced(LedgerEventType type) {
         List<Posting> postings = LedgerTransaction.postingsOf(type, FULL);
 
@@ -32,8 +32,8 @@ class LedgerEventTypeTest {
     }
 
     @ParameterizedTest
-    @EnumSource(LedgerEventType.class)
-    @DisplayName("모든 이벤트는 시스템 계정을 하나 이상 쓴다 (기간 마감이 시스템 계정 잔액 잠금으로 기록을 막는 전제)")
+    @EnumSource(value = LedgerEventType.class, mode = EnumSource.Mode.EXCLUDE, names = "REVERSAL")
+    @DisplayName("모든 이벤트는 시스템 계정을 하나 이상 쓴다 (역분개는 원 거래와 같은 계정을 쓴다) (기간 마감이 시스템 계정 잔액 잠금으로 기록을 막는 전제)")
     void touchesSystemAccount(LedgerEventType type) {
         for (AdjustmentType adjustment : AdjustmentType.values()) {
             PostingInput input = new PostingInput(10_000L, 1_000L, 2L, 1L, 3L, adjustment, CLOSING);
@@ -136,6 +136,34 @@ class LedgerEventTypeTest {
                 .isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("차변 합");
         assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.CLOSING_ENTRY, PostingInput.of(1)))
                 .isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("closingLines");
+    }
+
+    @Test
+    @DisplayName("역분개: 같은 계정·금액에 차변·대변을 바꾸고, eventId 는 원 거래 id, referenceId 는 원 거래와 같다")
+    void reversal() {
+        Instant now = Instant.parse("2026-12-01T00:00:00Z");
+        LedgerTransaction original = LedgerTransaction.reconstitute(7L, LedgerEventType.DEPOSIT_CHARGED, "e-1", "member:3",
+                now, now, null, null, List.of(
+                        LedgerEntry.reconstitute(1L, 7L, 1L, Direction.DEBIT, 5_000, now),
+                        LedgerEntry.reconstitute(2L, 7L, 20L, Direction.CREDIT, 5_000, now)));
+
+        LedgerTransaction reversal = original.reversal(now.plusSeconds(60), "취소", now);
+
+        assertThat(reversal.getEventType()).isEqualTo(LedgerEventType.REVERSAL);
+        assertThat(reversal.getEventId()).isEqualTo("7");
+        assertThat(reversal.getReferenceId()).isEqualTo("member:3");
+        assertThat(reversal.getReversalOf()).isEqualTo(7L);
+        assertThat(reversal.getEffectiveAt()).isEqualTo(now.plusSeconds(60));
+        assertThat(reversal.balanceDeltas()).containsExactly(
+                new LedgerTransaction.BalanceDelta(1L, 0, 5_000),
+                new LedgerTransaction.BalanceDelta(20L, 5_000, 0));
+
+        LedgerTransaction saved = LedgerTransaction.reconstitute(8L, LedgerEventType.REVERSAL, "7", "member:3",
+                now, now, null, 7L, reversal.getEntries());
+        assertThatThrownBy(() -> saved.reversal(now, null, now))
+                .isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("다시 역분개");
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.REVERSAL, FULL))
+                .isInstanceOf(InvalidLedgerRequestException.class);
     }
 
     @Test
