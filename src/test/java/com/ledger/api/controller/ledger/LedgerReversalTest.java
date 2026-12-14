@@ -93,6 +93,41 @@ class LedgerReversalTest {
     }
 
     @Test
+    @DisplayName("autoReverse: 결산 정리 분개와 함께 다음 달 1일 00:00(한국 시간)자 역분개를 기록한다. 재요청은 다시 기록하지 않는다")
+    void autoReverse() throws Exception {
+        String reference = "adjustment:auto-" + UUID.randomUUID();
+        String eventId = "auto-adj:" + UUID.randomUUID();
+        String json = """
+                {"eventType": "ADJUSTING_ENTRY", "eventId": "%s", "referenceId": "%s",
+                 "effectiveAt": "2026-12-31T23:00:00+09:00", "amount": 900, "adjustmentType": "ACCRUED_EXPENSE",
+                 "autoReverse": true}
+                """.formatted(eventId, reference);
+        Map<String, Long> before = api.balances(true);
+
+        long adjusting = id(api.postTransaction(json).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.eventType").value("ADJUSTING_ENTRY")));
+        api.postTransaction(json).andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(adjusting));
+
+        mockMvc.perform(get("/api/v1/ledger/transactions").param("referenceId", reference))
+                .andExpect(jsonPath("$.content.length()").value(2))
+                .andExpect(jsonPath("$.content[0].eventType").value("REVERSAL"))
+                .andExpect(jsonPath("$.content[0].reversalOf").value(adjusting))
+                // 한국 시간 2027-01-01 00:00
+                .andExpect(jsonPath("$.content[0].effectiveAt").value("2026-12-31T15:00:00Z"))
+                .andExpect(jsonPath("$.content[0].memo").value(containsString("자동 역분개")));
+        // 지금 잔액(모든 기록 합)에서는 바로 상쇄된다. 기간별로는 12월에 비용, 1월에 비용 차감으로 나뉜다.
+        assertThat(LedgerApiSupport.diff(before, api.balances(true), "5100")).isZero();
+
+        api.postTransaction("""
+                {"eventType": "DEPOSIT_CHARGED", "eventId": "auto-dep:%s", "referenceId": "member:%d",
+                 "effectiveAt": "2026-12-13T10:00:00+09:00", "amount": 100, "memberId": %d, "autoReverse": true}
+                """.formatted(UUID.randomUUID(), member, member))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(containsString("autoReverse")));
+    }
+
+    @Test
     @DisplayName("역분개로 회원 예치금이 0 아래로 내려가면 409, 주문 거래·역분개는 API 로 되돌릴 수 없어 400, 없는 거래는 404")
     void rejected() throws Exception {
         long seller = api.join("reversal-seller-" + UUID.randomUUID() + "@example.com");

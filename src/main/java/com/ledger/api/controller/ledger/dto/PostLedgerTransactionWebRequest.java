@@ -46,10 +46,15 @@ public record PostLedgerTransactionWebRequest(
 
         @Schema(description = "메모 (결산 정리 분개 등)", example = "12월 PG 수수료 미지급분")
         @Size(max = 200, message = "memo는 200자 이하여야 합니다.")
-        String memo
+        String memo,
+
+        @Schema(description = "true 면 다음 달 1일 00:00(한국 시간)자 역분개(REVERSAL)도 함께 기록한다. "
+                + "ADJUSTING_ENTRY 에만 쓸 수 있다 (주로 ACCRUED_REVENUE, ACCRUED_EXPENSE). 기본 false",
+                example = "false")
+        Boolean autoReverse
 ) {
     public PostLedgerTransactionAppRequest toAppRequest() {
         return new PostLedgerTransactionAppRequest(eventType, eventId, referenceId, effectiveAt.toInstant(), amount,
-                memberId, adjustmentType, memo);
+                memberId, adjustmentType, memo, Boolean.TRUE.equals(autoReverse));
     }
 }
