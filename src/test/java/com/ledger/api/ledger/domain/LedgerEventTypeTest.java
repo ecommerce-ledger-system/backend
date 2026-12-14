@@ -28,6 +28,17 @@ class LedgerEventTypeTest {
         assertThat(debit).isEqualTo(credit).isPositive();
     }
 
+    @ParameterizedTest
+    @EnumSource(LedgerEventType.class)
+    @DisplayName("모든 이벤트는 시스템 계정을 하나 이상 쓴다 (기간 마감이 시스템 계정 잔액 잠금으로 기록을 막는 전제)")
+    void touchesSystemAccount(LedgerEventType type) {
+        for (AdjustmentType adjustment : AdjustmentType.values()) {
+            PostingInput input = new PostingInput(10_000L, 1_000L, 2L, 1L, 3L, adjustment);
+            assertThat(LedgerTransaction.postingsOf(type, input))
+                    .anyMatch(p -> p.account() instanceof AccountRef.System);
+        }
+    }
+
     @Test
     @DisplayName("API 로 직접 기록할 수 있는 이벤트는 예치금 충전과 결산 정리 분개뿐이다")
     void manual() {

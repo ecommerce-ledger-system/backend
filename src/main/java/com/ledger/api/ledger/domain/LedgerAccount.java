@@ -1,6 +1,7 @@
 package com.ledger.api.ledger.domain;
 
 import java.time.Instant;
+import java.util.Comparator;
 import java.util.Objects;
 
 /**
@@ -13,6 +14,12 @@ public class LedgerAccount {
     public static final String DEFAULT_CURRENCY = "KRW";
     /** 회원 계정 코드 = 10000 + 회원 id. 시스템 계정(네 자리)과 겹치지 않는다. */
     static final long MEMBER_CODE_BASE = 10_000L;
+
+    /** 화면·시산표 순서: 시스템 계정 먼저, 그다음 코드 순 (짧은 코드 먼저) */
+    public static final Comparator<LedgerAccount> DISPLAY_ORDER = Comparator
+            .comparing(LedgerAccount::isMemberAccount)
+            .thenComparingInt(a -> a.getCode().length())
+            .thenComparing(LedgerAccount::getCode);
 
     private final Long id;
     private final String code;

@@ -4,9 +4,12 @@ import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.controller.dto.ErrorWebResponse;
 import com.ledger.api.controller.dto.PageWebResponse;
 import com.ledger.api.controller.ledger.dto.AccountEntryWebResponse;
+import com.ledger.api.controller.ledger.dto.AccountingPeriodWebResponse;
 import com.ledger.api.controller.ledger.dto.LedgerAccountWebResponse;
 import com.ledger.api.controller.ledger.dto.LedgerTransactionWebResponse;
+import com.ledger.api.controller.ledger.dto.PeriodTrialBalanceWebResponse;
 import com.ledger.api.controller.ledger.dto.PostLedgerTransactionWebRequest;
+import com.ledger.api.usecase.ledger.CloseAccountingPeriodUseCase;
 import com.ledger.api.usecase.ledger.PostLedgerTransactionUseCase;
 import com.ledger.api.usecase.ledger.ReadLedgerUseCase;
 import com.ledger.api.usecase.ledger.dto.PostLedgerTransactionAppResponse;
@@ -40,10 +43,13 @@ public class LedgerController {
 
     private final PostLedgerTransactionUseCase postUseCase;
     private final ReadLedgerUseCase readUseCase;
+    private final CloseAccountingPeriodUseCase closePeriodUseCase;
 
-    public LedgerController(PostLedgerTransactionUseCase postUseCase, ReadLedgerUseCase readUseCase) {
+    public LedgerController(PostLedgerTransactionUseCase postUseCase, ReadLedgerUseCase readUseCase,
+                            CloseAccountingPeriodUseCase closePeriodUseCase) {
         this.postUseCase = postUseCase;
         this.readUseCase = readUseCase;
+        this.closePeriodUseCase = closePeriodUseCase;
     }
 
     @Operation(summary = "원장 거래 목록", description = "분개 포함, 최신 순. referenceId(예: order:1), eventType(예: ADJUSTING_ENTRY)으로 거를 수 있다.")
@@ -87,6 +93,42 @@ public class LedgerController {
     @GetMapping("/trial-balance")
     public List<LedgerAccountWebResponse> trialBalance(@RequestParam(defaultValue = "true") boolean adjusted) {
         return readUseCase.readTrialBalance(adjusted).stream().map(LedgerAccountWebResponse::from).toList();
+    }
+
+    @Operation(summary = "마감한 회계 기간 목록", description = "한국 시간 기준 월 단위, 최신 순")
+    @GetMapping("/periods")
+    public List<AccountingPeriodWebResponse> periods() {
+        return readUseCase.readClosedPeriods().stream().map(AccountingPeriodWebResponse::from).toList();
+    }
+
+    @Operation(summary = "기간 시산표",
+            description = "계정별 기초 잔액, 기간 차변·대변 합, 결산 정리 분개 몫, 수정 전·후 기말 잔액. "
+                    + "마감된 기간은 저장된 값을, 마감 전 기간은 지금까지 기록된 분개로 계산한 값을 돌려준다. "
+                    + "거래는 effectiveAt(한국 시간)이 속한 달로 나눈다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "조회 성공"),
+            @ApiResponse(responseCode = "400", description = "기간 형식이 틀림 (예: 2026-11)",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class)))
+    })
+    @GetMapping("/periods/{period}/trial-balance")
+    public PeriodTrialBalanceWebResponse periodTrialBalance(
+            @Parameter(example = "2026-11") @PathVariable String period) {
+        return PeriodTrialBalanceWebResponse.from(readUseCase.readPeriodTrialBalance(period));
+    }
+
+    @Operation(summary = "기간 마감",
+            description = "기간의 계정별 잔액을 확정해 저장하고, 이후 effectiveAt 이 이 기간 이전인 원장 기록을 막는다. "
+                    + "끝난 기간만, 오래된 것부터 차례로 마감할 수 있다 (거래가 없는 달은 건너뛸 수 있다).")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "마감됨. 그 기간 시산표"),
+            @ApiResponse(responseCode = "400", description = "기간 형식이 틀림",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class))),
+            @ApiResponse(responseCode = "409", description = "끝나지 않은 기간, 이미 마감된 기간, 앞 기간에 마감 안 된 거래가 있음",
+                    content = @Content(schema = @Schema(implementation = ErrorWebResponse.class)))
+    })
+    @PostMapping("/periods/{period}/close")
+    public PeriodTrialBalanceWebResponse closePeriod(@Parameter(example = "2026-11") @PathVariable String period) {
+        return PeriodTrialBalanceWebResponse.from(closePeriodUseCase.close(period));
     }
 
     @Operation(summary = "회원 계정 (예치금)", description = "잔액 포함. 아직 계정이 없으면 404")

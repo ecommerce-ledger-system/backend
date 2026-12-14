@@ -82,12 +82,17 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 | `GET` | `/api/v1/ledger/accounts/members/{memberId}` | 회원 예치금 계정과 잔액 (계정이 없으면 `404`) | `200` |
 | `GET` | `/api/v1/ledger/accounts/{accountId}` | 계정과 잔액 | `200` |
 | `GET` | `/api/v1/ledger/accounts/{accountId}/entries` | 계정별 원장 (`page`, `size`, 최신 순) | `200` |
+| `GET` | `/api/v1/ledger/periods` | 마감한 회계 기간 목록 (최신 순) | `200` |
+| `GET` | `/api/v1/ledger/periods/{period}/trial-balance` | 기간 시산표 (`period` 예: `2026-11`). 계정별 기초 잔액, 기간 차변·대변, 정리 분개 몫, 수정 전·후 기말 잔액 | `200` |
+| `POST` | `/api/v1/ledger/periods/{period}/close` | 기간 마감. 그 기간 시산표를 돌려줌 | `200` |
 
 - 같은 (`eventType`, `eventId`)는 한 번만 기록됩니다. 다시 보내면 기록하지 않고 기존 거래를 `200`으로 돌려줍니다.
 - API로 기록할 수 있는 이벤트는 둘뿐입니다. 주문 이벤트(결제완료·취소·구매확정·예치금 예약 등)를 보내면 `400`입니다.
 - 예치금 충전은 `memberId`가 필요하고, 없는 회원이면 `400`입니다. 결산 정리 분개는 `adjustmentType`(`ACCRUED_REVENUE`, `ACCRUED_EXPENSE`, `PREPAID_EXPENSE`, `UNEARNED_REVENUE`, `BAD_DEBT_ALLOWANCE`)이 필요합니다.
 - 회원 예치금 계정은 가입할 때 만들어지고(코드 `10000 + 회원 id`), 그 전에 가입한 회원은 처음 쓸 때 만들어집니다.
 - 회원 예치금은 0원 아래로 내려가지 않습니다. 같은 회원 예치금으로 동시에 주문해도 잔액 잠금으로 줄을 세웁니다.
+- 회계 기간은 한국 시간 기준 한 달이고, 거래는 `effectiveAt`이 속한 달에 들어갑니다. 끝난 달만, 오래된 달부터 차례로 마감할 수 있습니다(거래가 없는 달은 건너뛸 수 있음). 끝나지 않은 달, 이미 마감한 달, 앞 달에 마감 안 된 거래가 있으면 `409`입니다.
+- 마감한 기간으로는 기록할 수 없습니다. `effectiveAt`이 마감된 달이면 원장 기록 API와, 그 기록을 부르는 주문 API 모두 `409`입니다.
 
 주문과 원장 기록은 아래처럼 이어집니다 (`order:{주문 번호}`가 `referenceId`).
 

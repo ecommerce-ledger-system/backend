@@ -3,6 +3,8 @@ package com.ledger.api.usecase.ledger;
 import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.common.page.PageResult;
 import com.ledger.api.usecase.ledger.dto.AccountEntryAppResponse;
+import com.ledger.api.usecase.ledger.dto.AccountingPeriodAppResponse;
+import com.ledger.api.usecase.ledger.dto.PeriodTrialBalanceAppResponse;
 import com.ledger.api.usecase.ledger.dto.LedgerAccountAppResponse;
 import com.ledger.api.usecase.ledger.dto.LedgerTransactionAppResponse;
 
@@ -23,4 +25,10 @@ public interface ReadLedgerUseCase {
 
     /** 계정별 원장, 최신 순 */
     PageResult<AccountEntryAppResponse> readAccountEntries(long accountId, PageQuery pageQuery);
+
+    /** 마감한 회계 기간, 최신 순 */
+    List<AccountingPeriodAppResponse> readClosedPeriods();
+
+    /** 기간 시산표. 마감 전 기간은 지금까지의 분개로 계산한다. period 는 "2026-11". */
+    PeriodTrialBalanceAppResponse readPeriodTrialBalance(String period);
 }

@@ -2,6 +2,7 @@ package com.ledger.api.ledger.application;
 
 import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.common.page.PageResult;
+import com.ledger.api.ledger.application.port.out.AccountingPeriodRepositoryPort;
 import com.ledger.api.ledger.application.port.out.LedgerAccountRepositoryPort;
 import com.ledger.api.ledger.application.port.out.LedgerTransactionRepositoryPort;
 import com.ledger.api.ledger.domain.AccountBalance;
@@ -10,7 +11,9 @@ import com.ledger.api.ledger.domain.AccountRef;
 import com.ledger.api.ledger.domain.LedgerAccount;
 import com.ledger.api.ledger.domain.LedgerAccountNotFoundException;
 import com.ledger.api.ledger.domain.LedgerBalance;
+import com.ledger.api.ledger.domain.AccountingPeriod;
 import com.ledger.api.ledger.domain.LedgerEventType;
+import com.ledger.api.ledger.domain.LedgerPeriodClosedException;
 import com.ledger.api.ledger.domain.LedgerTransaction;
 import com.ledger.api.ledger.domain.MemberAccountNotFoundException;
 import com.ledger.api.ledger.domain.Posting;
@@ -44,12 +47,15 @@ public class LedgerService {
 
     private final LedgerAccountRepositoryPort accountRepository;
     private final LedgerTransactionRepositoryPort transactionRepository;
+    private final AccountingPeriodRepositoryPort periodRepository;
     private final Clock clock;
 
     public LedgerService(LedgerAccountRepositoryPort accountRepository,
-                         LedgerTransactionRepositoryPort transactionRepository, Clock clock) {
+                         LedgerTransactionRepositoryPort transactionRepository,
+                         AccountingPeriodRepositoryPort periodRepository, Clock clock) {
         this.accountRepository = accountRepository;
         this.transactionRepository = transactionRepository;
+        this.periodRepository = periodRepository;
         this.clock = clock;
     }
 
@@ -59,6 +65,7 @@ public class LedgerService {
      *
      * @throws com.ledger.api.ledger.domain.InvalidLedgerRequestException 이벤트에 맞지 않는 입력
      * @throws com.ledger.api.ledger.domain.InsufficientDepositException  회원 예치금이 모자람 (트랜잭션을 롤백해야 한다)
+     * @throws LedgerPeriodClosedException                                effectiveAt 이 마감된 기간 (트랜잭션을 롤백해야 한다)
      */
     public LedgerPostResult post(LedgerPostCommand command) {
         var existing = transactionRepository.findByEvent(command.eventType(), command.eventId());
@@ -87,6 +94,9 @@ public class LedgerService {
             balance.post(byId.get(delta.accountId()), delta.debit(), delta.credit(), now);
             accountRepository.saveBalance(balance);
         }
+        // 잔액을 잠근 뒤에 본다: 기간 마감은 시스템 계정 잔액을 모두 잠그고 진행하므로,
+        // 마감이 먼저 잠갔다면 여기서 마감 결과를 보고, 이 기록이 먼저 잠갔다면 마감이 이 기록의 커밋을 기다린다.
+        requireOpenPeriod(command.effectiveAt());
         log.info("ledger posted: transactionId={}, eventType={}, eventId={}, referenceId={}, amount={}",
                 saved.getId(), command.eventType(), command.eventId(), command.referenceId(), command.input().amount());
         return new LedgerPostResult(saved, true);
@@ -148,6 +158,16 @@ public class LedgerService {
     public Map<Long, LedgerAccount> findAccountsById(Collection<Long> accountIds) {
         return accountRepository.findAllById(accountIds).stream()
                 .collect(Collectors.toMap(LedgerAccount::getId, Function.identity()));
+    }
+
+    /** effectiveAt 이 마감된 기간에 속하면 기록하지 않는다 (트랜잭션을 롤백해야 한다). */
+    private void requireOpenPeriod(Instant effectiveAt) {
+        periodRepository.findLatestClosed()
+                .map(AccountingPeriod::getEndAt)
+                .filter(effectiveAt::isBefore)
+                .ifPresent(closedThrough -> {
+                    throw new LedgerPeriodClosedException(effectiveAt, closedThrough);
+                });
     }
 
     private LedgerAccount resolve(AccountRef ref) {

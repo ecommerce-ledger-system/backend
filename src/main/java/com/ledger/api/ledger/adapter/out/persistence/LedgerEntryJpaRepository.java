@@ -8,6 +8,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 
@@ -32,4 +33,24 @@ interface LedgerEntryJpaRepository extends JpaRepository<LedgerEntryJpaEntity, L
             where t.eventType = :eventType
             group by e.accountId, e.direction""")
     List<Object[]> sumByAccountAndDirection(@Param("eventType") LedgerEventType eventType);
+
+    /** effectiveAt 이 [from, to) 인 거래의 분개: [account_id, direction, sum(amount), sum(정리 분개 amount)] */
+    @Query("""
+            select e.accountId, e.direction, sum(e.amount),
+                   sum(case when t.eventType = :adjusting then e.amount else 0L end)
+            from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
+            where t.effectiveAt >= :from and t.effectiveAt < :to
+            group by e.accountId, e.direction""")
+    List<Object[]> sumByAccountAndDirectionBetween(@Param("from") Instant from, @Param("to") Instant to,
+                                                   @Param("adjusting") LedgerEventType adjusting);
+
+    /** effectiveAt 이 to 이전인 거래의 분개: [account_id, direction, sum(amount), sum(정리 분개 amount)] */
+    @Query("""
+            select e.accountId, e.direction, sum(e.amount),
+                   sum(case when t.eventType = :adjusting then e.amount else 0L end)
+            from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
+            where t.effectiveAt < :to
+            group by e.accountId, e.direction""")
+    List<Object[]> sumByAccountAndDirectionBefore(@Param("to") Instant to,
+                                                  @Param("adjusting") LedgerEventType adjusting);
 }

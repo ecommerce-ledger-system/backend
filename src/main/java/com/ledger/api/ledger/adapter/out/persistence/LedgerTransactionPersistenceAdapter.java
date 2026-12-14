@@ -4,6 +4,7 @@ import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.common.page.PageResult;
 import com.ledger.api.ledger.application.port.out.LedgerTransactionRepositoryPort;
 import com.ledger.api.ledger.domain.AccountEntryLine;
+import com.ledger.api.ledger.domain.AccountMovement;
 import com.ledger.api.ledger.domain.Direction;
 import com.ledger.api.ledger.domain.LedgerConcurrentModificationException;
 import com.ledger.api.ledger.domain.LedgerEventType;
@@ -13,6 +14,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -88,5 +90,31 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
         return sums.entrySet().stream()
                 .map(e -> new LedgerTransaction.BalanceDelta(e.getKey(), e.getValue()[0], e.getValue()[1]))
                 .toList();
+    }
+
+    @Override
+    public List<AccountMovement> sumByAccount(Instant from, Instant to) {
+        List<Object[]> rows = from == null
+                ? entries.sumByAccountAndDirectionBefore(to, LedgerEventType.ADJUSTING_ENTRY)
+                : entries.sumByAccountAndDirectionBetween(from, to, LedgerEventType.ADJUSTING_ENTRY);
+        Map<Long, AccountMovement> sums = new TreeMap<>();
+        for (Object[] row : rows) {
+            long accountId = (Long) row[0];
+            long amount = ((Number) row[2]).longValue();
+            long adjusting = ((Number) row[3]).longValue();
+            AccountMovement part = row[1] == Direction.DEBIT
+                    ? new AccountMovement(accountId, amount, 0, adjusting, 0)
+                    : new AccountMovement(accountId, 0, amount, 0, adjusting);
+            sums.merge(accountId, part, AccountMovement::plus);
+        }
+        return List.copyOf(sums.values());
+    }
+
+    @Override
+    public Optional<Instant> findEarliestEffectiveAt(Instant from, Instant to) {
+        return (from == null
+                ? transactions.findFirstByEffectiveAtLessThanOrderByEffectiveAtAsc(to)
+                : transactions.findFirstByEffectiveAtGreaterThanEqualAndEffectiveAtLessThanOrderByEffectiveAtAsc(from, to))
+                .map(LedgerTransactionJpaEntity::getEffectiveAt);
     }
 }

@@ -18,7 +18,11 @@ import java.time.Instant;
 @Entity
 @Table(name = "ledger_transactions",
         uniqueConstraints = @UniqueConstraint(name = "uk_ledger_transactions_event", columnNames = {"event_type", "event_id"}),
-        indexes = @Index(name = "idx_ledger_transactions_reference", columnList = "reference_id"))
+        indexes = {
+                @Index(name = "idx_ledger_transactions_reference", columnList = "reference_id"),
+                // 기간 집계·마감선 확인 (effective_at 범위 조회)
+                @Index(name = "idx_ledger_transactions_effective", columnList = "effective_at")
+        })
 public class LedgerTransactionJpaEntity {
 
     @Id

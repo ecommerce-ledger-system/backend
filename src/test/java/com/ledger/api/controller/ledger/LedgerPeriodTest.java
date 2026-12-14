@@ -1,0 +1,247 @@
+package com.ledger.api.controller.ledger;
+
+import com.jayway.jsonpath.JsonPath;
+import com.ledger.api.common.exception.BusinessException;
+import com.ledger.api.usecase.ledger.CloseAccountingPeriodUseCase;
+import com.ledger.api.usecase.ledger.PostLedgerTransactionUseCase;
+import com.ledger.api.usecase.ledger.ReadLedgerUseCase;
+import com.ledger.api.usecase.ledger.dto.PeriodAccountBalanceAppResponse;
+import com.ledger.api.usecase.ledger.dto.PeriodTrialBalanceAppResponse;
+import com.ledger.api.usecase.ledger.dto.PostLedgerTransactionAppRequest;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.stream.Collectors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+/**
+ * 월 마감과 기간 시산표.
+ *
+ * <p>마감선은 앞으로만 움직이고 테스트들이 같은 DB 를 쓰므로, 다른 테스트가 쓰지 않는 먼 과거(2001~2002년)만 쓰고
+ * 연도 순서대로 실행한다. 다른 테스트 클래스는 지금 시각으로 기록하므로 영향을 받지 않는다.
+ */
+@SpringBootTest
+@AutoConfigureMockMvc
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class LedgerPeriodTest {
+
+    @Autowired
+    private MockMvc mockMvc;
+    @Autowired
+    private PostLedgerTransactionUseCase postUseCase;
+    @Autowired
+    private CloseAccountingPeriodUseCase closeUseCase;
+    @Autowired
+    private ReadLedgerUseCase readUseCase;
+
+    private LedgerApiSupport api;
+    private long member;
+    private String memberCode;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        api = new LedgerApiSupport(mockMvc);
+        member = api.join("period-" + UUID.randomUUID() + "@example.com");
+        memberCode = String.valueOf(10_000 + member);
+    }
+
+    @Test
+    @Order(1)
+    @DisplayName("월 마감: 기간 잔액 확정, 마감된 기간 기록 거부, 차례로 마감, 거래 없는 달 건너뛰기")
+    void closeFlow() throws Exception {
+        charge("2001-03-10T10:00:00+09:00", 10_000).andExpect(status().isCreated());
+        adjust("2001-03-31T23:00:00+09:00", 1_200, "ACCRUED_EXPENSE").andExpect(status().isCreated());
+        // UTC 로는 3월 31일이지만 한국 시간으로 4월이다
+        charge("2001-04-01T00:30:00+09:00", 500).andExpect(status().isCreated());
+
+        // 마감 전에도 시산표를 계산해 보여 준다
+        Map<String, Map<String, Object>> open = lines(trialBalance("2001-03")
+                .andExpect(jsonPath("$.closed").value(false))
+                .andExpect(jsonPath("$.closedAt").doesNotExist()));
+        assertThat(num(open, memberCode, "closingBalance")).isEqualTo(10_000);
+
+        // 마감
+        Map<String, Map<String, Object>> march = lines(close("2001-03").andExpect(status().isOk())
+                .andExpect(jsonPath("$.period").value("2001-03"))
+                .andExpect(jsonPath("$.startAt").value("2001-02-28T15:00:00Z"))
+                .andExpect(jsonPath("$.endAt").value("2001-03-31T15:00:00Z"))
+                .andExpect(jsonPath("$.closed").value(true))
+                .andExpect(jsonPath("$.closedAt").exists()));
+        assertThat(march.keySet()).containsExactlyInAnyOrder("1100", "2200", "5100", memberCode);
+        assertThat(num(march, "1100", "periodDebit")).isEqualTo(10_000);
+        assertThat(num(march, "1100", "closingBalance")).isEqualTo(10_000);
+        assertThat(num(march, memberCode, "openingBalance")).isZero();
+        assertThat(num(march, memberCode, "periodCredit")).isEqualTo(10_000);
+        assertThat(num(march, memberCode, "closingBalance")).isEqualTo(10_000);
+        assertThat(num(march, "5100", "adjustingDebit")).isEqualTo(1_200);
+        assertThat(num(march, "5100", "closingBalance")).isEqualTo(1_200);
+        assertThat(num(march, "5100", "unadjustedClosingBalance")).isZero();
+        assertThat(num(march, "2200", "unadjustedClosingBalance")).isZero();
+
+        // 저장된 값을 다시 읽어도 같다
+        assertThat(lines(trialBalance("2001-03").andExpect(jsonPath("$.closed").value(true)))).isEqualTo(march);
+
+        // 다시 마감할 수 없고, 마감된 기간으로는 기록할 수 없다 (잔액도 그대로)
+        close("2001-03").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("이미 마감")));
+        long before = api.memberBalance(member);
+        charge("2001-03-15T10:00:00+09:00", 700).andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("2001-03 기간은 마감")));
+        assertThat(api.memberBalance(member)).isEqualTo(before);
+
+        // 4월: 기초 잔액은 3월 기말 잔액
+        Map<String, Map<String, Object>> april = lines(trialBalance("2001-04").andExpect(jsonPath("$.closed").value(false)));
+        assertThat(num(april, memberCode, "openingBalance")).isEqualTo(10_000);
+        assertThat(num(april, memberCode, "periodCredit")).isEqualTo(500);
+        assertThat(num(april, memberCode, "closingBalance")).isEqualTo(10_500);
+        assertThat(num(april, "5100", "openingBalance")).isEqualTo(1_200);
+
+        // 4월에 거래가 있으니 6월을 먼저 마감할 수 없다
+        close("2001-06").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("2001-04 기간에 마감되지 않은 거래")));
+        close("2001-04").andExpect(status().isOk());
+
+        // 5월은 거래가 없어 건너뛰고 6월을 마감할 수 있다
+        Map<String, Map<String, Object>> june = lines(close("2001-06").andExpect(status().isOk()));
+        assertThat(num(june, memberCode, "openingBalance")).isEqualTo(10_500);
+        assertThat(num(june, memberCode, "closingBalance")).isEqualTo(10_500);
+
+        // 건너뛴 5월도 마감된 기간이다 (저장된 행은 없다)
+        Map<String, Map<String, Object>> may = lines(trialBalance("2001-05")
+                .andExpect(jsonPath("$.closed").value(true))
+                .andExpect(jsonPath("$.closedAt").doesNotExist()));
+        assertThat(num(may, memberCode, "openingBalance")).isEqualTo(10_500);
+        assertThat(num(may, memberCode, "closingBalance")).isEqualTo(10_500);
+        charge("2001-05-20T10:00:00+09:00", 100).andExpect(status().isConflict());
+
+        // 마감선 이전 기간은 마감할 수 없다
+        close("2001-02").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("이미 마감된 기간")));
+
+        mockMvc.perform(get("/api/v1/ledger/periods"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].period").value("2001-06"))
+                .andExpect(jsonPath("$[1].period").value("2001-04"))
+                .andExpect(jsonPath("$[2].period").value("2001-03"));
+    }
+
+    @Test
+    @Order(2)
+    @DisplayName("형식이 틀린 기간은 400, 끝나지 않은 기간 마감은 409")
+    void invalid() throws Exception {
+        close("2001-13").andExpect(status().isBadRequest());
+        trialBalance("abc").andExpect(status().isBadRequest());
+        close("2999-01").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value(containsString("아직 끝나지 않았습니다")));
+    }
+
+    @Test
+    @Order(3)
+    @DisplayName("기록과 마감이 동시에 들어와도 커밋된 기록은 모두 기간 잔액에 들어가고, 마감 뒤에는 기록되지 않는다")
+    void concurrentPostAndClose() throws Exception {
+        int threads = 16;
+        ExecutorService pool = Executors.newFixedThreadPool(threads + 1);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<Boolean>> charges = new ArrayList<>();
+        for (int i = 0; i < threads; i++) {
+            Callable<Boolean> task = () -> {
+                start.await();
+                try {
+                    postUseCase.post(new PostLedgerTransactionAppRequest("DEPOSIT_CHARGED",
+                            "period-cc:" + UUID.randomUUID(), "member:" + member,
+                            Instant.parse("2002-03-15T01:00:00Z"), 1_000, member, null, null));
+                    return true;
+                } catch (BusinessException e) {
+                    return false; // 마감된 기간(409) 또는 잠금 대기 초과(409)
+                }
+            };
+            charges.add(pool.submit(task));
+        }
+        Future<Boolean> closing = pool.submit(() -> {
+            start.await();
+            try {
+                closeUseCase.close("2002-03");
+                return true;
+            } catch (BusinessException e) {
+                return false; // 잠금 대기 초과면 아래에서 다시 마감한다
+            }
+        });
+        start.countDown();
+        long committed = 0;
+        for (Future<Boolean> f : charges) {
+            committed += f.get() ? 1 : 0;
+        }
+        if (!closing.get()) {
+            closeUseCase.close("2002-03");
+        }
+        pool.shutdown();
+
+        PeriodTrialBalanceAppResponse march = readUseCase.readPeriodTrialBalance("2002-03");
+        long closingBalance = march.accounts().stream()
+                .filter(a -> a.accountCode().equals(memberCode))
+                .mapToLong(PeriodAccountBalanceAppResponse::closingBalance)
+                .findFirst().orElse(0);
+        assertThat(closingBalance).isEqualTo(committed * 1_000);
+        // 이 회원의 기록은 모두 2002-03 이므로 지금 잔액과 기간 기말 잔액이 같아야 한다
+        assertThat(api.memberBalance(member)).isEqualTo(closingBalance);
+    }
+
+    private ResultActions charge(String effectiveAt, long amount) throws Exception {
+        return api.postTransaction("""
+                {"eventType": "DEPOSIT_CHARGED", "eventId": "period:%s", "referenceId": "member:%d",
+                 "effectiveAt": "%s", "amount": %d, "memberId": %d}
+                """.formatted(UUID.randomUUID(), member, effectiveAt, amount, member));
+    }
+
+    private ResultActions adjust(String effectiveAt, long amount, String type) throws Exception {
+        return api.postTransaction("""
+                {"eventType": "ADJUSTING_ENTRY", "eventId": "period-adj:%s", "referenceId": "adjustment:%s",
+                 "effectiveAt": "%s", "amount": %d, "adjustmentType": "%s"}
+                """.formatted(UUID.randomUUID(), type, effectiveAt, amount, type));
+    }
+
+    private ResultActions close(String period) throws Exception {
+        return mockMvc.perform(post("/api/v1/ledger/periods/{period}/close", period));
+    }
+
+    private ResultActions trialBalance(String period) throws Exception {
+        return mockMvc.perform(get("/api/v1/ledger/periods/{period}/trial-balance", period));
+    }
+
+    /** 계정 코드 → 시산표 한 줄 */
+    private static Map<String, Map<String, Object>> lines(ResultActions result) throws Exception {
+        String body = result.andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        List<Map<String, Object>> rows = JsonPath.read(body, "$.accounts");
+        return rows.stream().collect(Collectors.toMap(r -> (String) r.get("accountCode"), r -> r));
+    }
+
+    private static long num(Map<String, Map<String, Object>> lines, String code, String field) {
+        assertThat(lines).containsKey(code);
+        return ((Number) lines.get(code).get(field)).longValue();
+    }
+}
