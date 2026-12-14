@@ -123,7 +123,7 @@ com.ledger.api
 │
 ├── ledger/                                ← Ledger 도메인 (헥사고날)
 │   ├── domain/
-│   │   ├── LedgerEventType.java           이벤트 15종(마감 분개·역분개 포함)과 분개 규칙 (차변 합 = 대변 합), API 로 받는 이벤트 표시
+│   │   ├── LedgerEventType.java           이벤트 18종(PG 정산 입금·마감 분개·역분개 포함)과 분개 규칙 (차변 합 = 대변 합), API 로 받는 이벤트 표시
 │   │   ├── SystemAccount.java / AdjustmentType.java  시스템 계정과목 16개, 결산 정리 분개 종류
 │   │   ├── LedgerTransaction.java / LedgerEntry.java  거래와 분개 (INSERT 전용), 계정별 전기 금액, 역분개 생성
 │   │   ├── LedgerAccount.java / LedgerBalance.java    계정, 잔액 (회원 예치금은 0 아래로 못 내려감)
@@ -214,6 +214,7 @@ HTTP를 유스케이스 호출로 번역하는 일만 한다.
 - **마감 분개** — 마감은 잔액을 잠근 뒤, 기간 잔액을 저장하기 전에 `CLOSING_ENTRY`를 `LedgerService.post`로 기록한다. 마감 직전 수익·비용 계정 잔액을 반대쪽에 같은 금액으로 기록해 0으로 만들고(음수 잔액이면 같은 쪽), 차액(당기순이익)을 이익잉여금(3100)에 넘긴다(순이익이면 대변, 순손실이면 차변). effectiveAt은 기간 끝 1µs 전이라 그 기간에 들어가고, eventId는 `period:2026-11:1`처럼 차수를 붙인다(마감 취소 뒤 다시 마감하면 `:2`). 손익 잔액이 모두 0이면 기록하지 않는다. 진짜 거래라 `ledger_balances`도 함께 바뀌므로, 지금 잔액 시산표(`/trial-balance`)에서도 마감한 기간의 손익은 3100에 들어가 있다.
 - **마감 취소** — 가장 최근에 마감한 기간만, 시스템 계정 잔액을 모두 잠근 뒤 취소한다(뒤 기간의 기초 잔액이 앞 기간의 기말 잔액이라 앞 기간은 먼저 취소할 수 없다). `period_balances`와 `accounting_periods` 행을 지워 마감선을 직전 마감 기간으로 되돌린 다음, 그 기간의 마감 분개를 같은 시각으로 역분개해 손익 계정 잔액을 되살린다. 원장은 지우지 않으므로 마감·취소 이력은 `referenceId=period:2026-11` 거래로 남는다.
 - **역분개** — `REVERSAL` 거래는 원 거래의 분개를 차변·대변만 바꿔 같은 금액으로 기록한다. eventId는 원 거래 id라 (REVERSAL, 원 거래 id) 유일 제약으로 한 거래는 한 번만 역분개되고, referenceId는 원 거래와 같다. `ledger_transactions.reversal_of`에 원 거래 id를 남긴다. 기간 집계와 수정 전 시산표에서는 원 거래 종류로 센다(결산 정리 분개의 역분개는 정리 분개 몫, 마감 분개의 역분개는 마감 분개 몫). API는 `isManual` 이벤트(충전, 결산 정리 분개)의 거래만 받는다. 주문 거래는 주문 상태와 함께 움직여야 해서 주문 상태 변경으로, 마감 분개는 마감 취소로 되돌린다.
+- **PG 정산 입금** — 결제완료 때 쌓인 결제수단 채권(1111/1120/1130)은 `*_SETTLEMENT_RECEIVED`로 줄인다(보통예금 amount - fee, 지급수수료 fee / 채권 amount). 결제완료 시점에 +2일 날짜로 미리 기록하지 않고, 실제 입금(PG 정산 내역) 때 기록한다. 정산일·금액·수수료는 휴일, 정산 전 취소, 보류에 따라 달라지고, 미리 넣으면 아직 없는 돈이 보통예금에 잡히기 때문이다. 월말 결제분 PG 수수료는 11월 결산 때 `ACCRUED_EXPENSE` + `autoReverse`로 미리 비용 처리하면, 12월 정산 입금의 수수료와 상쇄돼 11월 비용으로 남는다. 채권이 0 아래로 내려가는 것(정산이 결제보다 많음)은 막지 않는다.
 - **자동 역분개** — 결산 정리 분개 요청에 `autoReverse`를 주면 `PostLedgerTransactionUseCaseImpl`이 같은 트랜잭션에서 다음 달 1일 00:00(한국 시간)자 역분개를 기록한다. 새로 기록했을 때만 역분개하므로 재요청이 역분개를 더 만들지 않는다. 역분개는 미래 날짜지만 지금 기록하므로 `ledger_balances`(지금 잔액)에서는 바로 상쇄되고, 기간 시산표에서는 다음 달 거래로 들어간다. 어느 정리 분개에 쓸지는 부르는 쪽이 정한다(대손충당금처럼 남아야 하는 것에는 쓰지 않는다).
 - **손익 계정** — 마감 분개로 기말 잔액이 0이 되므로 다음 기간 기초 잔액도 0이다. 다른 계정은 직전 기말 잔액이 기초 잔액이다. 기간 시산표의 `preClosingBalance`(마감 분개 전, 수정 후)가 그 기간 손익이고, `netIncome`은 수익 합 - 비용 합이다. 마감 전인 기간은 마감 분개가 없으니 `preClosingBalance` = `closingBalance`다.
 - **기간 시산표** — 마감된 기간은 저장된 값을, 마감 전 기간은 "직전 마감 잔액 + 그 뒤 분개"로 계산한다. 수정 전 기말 잔액은 **그 기간의** 결산 정리 분개만 뺀다.
@@ -548,7 +549,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 ## 10. 테스트 전략
 
-계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 202건.**
+계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 210건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
@@ -557,7 +558,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `order/domain/OrderTest` | 12 | 없음 (순수 자바) | 금액 불변식, 상태 변경 주체 |
 | `order/domain/OrderStatusTest` | 21 | 없음 (순수 자바) | 전이표, 이름 해석 |
 | `order/domain/FeePolicyTest` | 9 | 없음 (순수 자바) | 10% 버림, 넘침 |
-| `ledger/domain/LedgerEventTypeTest` | 41 | 없음 (순수 자바) | 분개 균형, 이벤트별 입력·계정, 전기 순서, 모든 이벤트가 시스템 계정을 씀, 마감 분개(순이익·순손실·음수 잔액·입력 검사), 역분개 생성 |
+| `ledger/domain/LedgerEventTypeTest` | 48 | 없음 (순수 자바) | 분개 균형, 이벤트별 입력·계정, 전기 순서, 모든 이벤트가 시스템 계정을 씀, PG 정산 입금, 마감 분개(순이익·순손실·음수 잔액·입력 검사), 역분개 생성 |
 | `ledger/domain/LedgerBalanceTest` | 5 | 없음 (순수 자바) | 정상 잔액 방향, 회원 예치금 음수 금지 |
 | `ledger/domain/AccountingPeriodTest` | 9 | 없음 (순수 자바) | 한국 시간 기준 기간 경계, 마감 가능 시점, 기간 형식 |
 | `ledger/domain/PeriodBalanceTest` | 8 | 없음 (순수 자바) | 기초 + 기간 분개 = 기말, 수정 전·마감 전 잔액, 빈 계정, 역분개를 원 거래 종류로 셈 |
@@ -572,7 +573,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `controller/order/OrderLedgerIntegrationTest` | 5 | 스프링 + H2 | 주문 흐름별 원장 이벤트와 잔액 (구매확정, 결제 전·후 취소) |
 | `controller/ledger/LedgerControllerTest` | 6 | 스프링 + H2 | 충전, 멱등, 거절되는 이벤트, 시산표 수정 전·후, 계정별 원장 |
 | `controller/ledger/LedgerPeriodTest` | 4 | 스프링 + H2 | 월 마감 흐름(기간 잔액, 마감 분개와 순이익 이월, 마감 기간 기록 거부, 차례로 마감, 빈 달 건너뛰기), 마감 취소와 다시 마감, 기록과 마감의 동시 실행 |
-| `controller/ledger/LedgerReversalTest` | 4 | 스프링 + H2 | 역분개(차변·대변 바꿈, 한 번만, 수정 전 시산표), 자동 역분개(다음 달 1일자, 재요청), 예치금 부족 409, 되돌릴 수 없는 거래 400, 없는 거래 404 |
+| `controller/ledger/LedgerReversalTest` | 5 | 스프링 + H2 | 역분개(차변·대변 바꿈, 한 번만, 수정 전 시산표), 자동 역분개(다음 달 1일자, 재요청), PG 정산 입금과 그 역분개, 예치금 부족 409, 되돌릴 수 없는 거래 400, 없는 거래 404 |
 | `usecase/ledger/LedgerConcurrencyTest` | 1 | 스프링 + H2 | 같은 예치금으로 동시 주문해도 잔액보다 많이 빠지지 않음 |
 | `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
 | `LedgerApiApplicationTests` | 1 | 스프링 | 컨텍스트 로딩 |
@@ -644,7 +645,8 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 - 인증/인가 (요구사항상 제외)
 - DB 마이그레이션 도구 (`ddl-auto: update`에 의존 중)
-- 비용 지급·미수수익 입금 이벤트 — 자동 역분개 뒤 다음 달 실제 지급·입금을 기록할 이벤트가 아직 없다
+- 비용 지급·미수수익 입금 이벤트 — PG 수수료는 정산 입금에 포함되지만, 그 밖의 비용 지급과 미수수익 입금을 기록할 이벤트는 아직 없다
+- PG 정산 대사 — 정산 입금을 어느 결제(주문)들의 정산인지와 연결하지 않는다. 채권 잔액과 PG 정산 내역은 따로 맞춰 봐야 한다
 - 기존 `GET /ledger/trial-balance?adjusted=false`는 기간과 상관없이 모든 결산 정리 분개를 뺀다. 기간별로는 `GET /ledger/periods/{period}/trial-balance`를 쓴다
 - 예치금 출금(회원 예치금 → 은행 계좌)과 충전 취소 — ledger-api에도 없었다. 지금은 예치금이 쌓이기만 한다
 - 원장 조회 중 dashboard가 쓰지 않는 것 — 거래 단건(`GET /ledger/transactions/{id}`), 전체 계정 목록(`GET /ledger/accounts`)

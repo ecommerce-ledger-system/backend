@@ -13,6 +13,7 @@ import static com.ledger.api.ledger.domain.Posting.credit;
 import static com.ledger.api.ledger.domain.Posting.debit;
 import static com.ledger.api.ledger.domain.SystemAccount.BANK_TRANSFER_RECEIVABLE;
 import static com.ledger.api.ledger.domain.SystemAccount.CARD_RECEIVABLE;
+import static com.ledger.api.ledger.domain.SystemAccount.COMMISSION_EXPENSE;
 import static com.ledger.api.ledger.domain.SystemAccount.DEPOSIT_RESERVATION;
 import static com.ledger.api.ledger.domain.SystemAccount.FEE_REVENUE;
 import static com.ledger.api.ledger.domain.SystemAccount.MOBILE_RECEIVABLE;
@@ -203,6 +204,48 @@ public enum LedgerEventType {
     },
 
     /**
+     * 카드 정산 입금: PG 가 카드 결제 대금에서 수수료를 떼고 보낸 돈이 들어왔다.
+     * 보통예금(1100) 차변 amount - fee, 지급수수료(5100) 차변 fee (0원이면 생략) / 카드 매출채권(1111) 대변 amount
+     */
+    CREDIT_CARD_SETTLEMENT_RECEIVED(true) {
+        @Override
+        public String validate(PostingInput input) {
+            return requireSettlementFee(input);
+        }
+
+        @Override
+        public List<Posting> postings(PostingInput input) {
+            return settlementReceived(CARD_RECEIVABLE, input);
+        }
+    },
+
+    /** 계좌이체 정산 입금: 보통예금(1100) amount - fee, 지급수수료(5100) fee / 계좌이체 미수금(1120) amount */
+    BANK_TRANSFER_SETTLEMENT_RECEIVED(true) {
+        @Override
+        public String validate(PostingInput input) {
+            return requireSettlementFee(input);
+        }
+
+        @Override
+        public List<Posting> postings(PostingInput input) {
+            return settlementReceived(BANK_TRANSFER_RECEIVABLE, input);
+        }
+    },
+
+    /** 휴대폰 결제 정산 입금: 보통예금(1100) amount - fee, 지급수수료(5100) fee / 휴대폰 결제 미수금(1130) amount */
+    MOBILE_SETTLEMENT_RECEIVED(true) {
+        @Override
+        public String validate(PostingInput input) {
+            return requireSettlementFee(input);
+        }
+
+        @Override
+        public List<Posting> postings(PostingInput input) {
+            return settlementReceived(MOBILE_RECEIVABLE, input);
+        }
+    },
+
+    /**
      * 마감 분개: 기간 마감 때 원장이 직접 기록한다. 손익 계정(수익·비용) 잔액을 0 으로 만들고 그 차액(당기순이익)을
      * 이익잉여금(3100)으로 넘긴다. 수익은 차변, 비용은 대변으로 잔액만큼 (잔액이 음수면 반대로),
      * 순이익이면 3100 대변, 순손실이면 3100 차변.
@@ -265,7 +308,7 @@ public enum LedgerEventType {
     /** 분개 규칙. {@link #validate(PostingInput)} 를 통과한 입력에만 부른다. */
     public abstract List<Posting> postings(PostingInput input);
 
-    /** API 로 직접 기록할 수 있는 이벤트 (예치금 충전, 결산 정리 분개) */
+    /** API 로 직접 기록할 수 있는 이벤트 (예치금 충전, 결산 정리 분개, PG 정산 입금) */
     public boolean isManual() {
         return manual;
     }
@@ -320,6 +363,26 @@ public enum LedgerEventType {
 
     private static List<Posting> paymentReversed(SystemAccount receivable, long amount) {
         return List.of(debit(system(ORDER_PAYMENT_HOLDING), amount), credit(system(receivable), amount));
+    }
+
+    /** 정산 입금: 받을 돈(채권) 전액이 줄고, 수수료를 뺀 만큼 보통예금이, 수수료만큼 지급수수료가 는다 */
+    private static List<Posting> settlementReceived(SystemAccount receivable, PostingInput input) {
+        long fee = input.fee();
+        Posting cash = debit(system(ORDINARY_DEPOSIT), input.amount() - fee);
+        Posting settled = credit(system(receivable), input.amount());
+        return fee > 0
+                ? List.of(cash, debit(system(COMMISSION_EXPENSE), fee), settled)
+                : List.of(cash, settled);
+    }
+
+    private static String requireSettlementFee(PostingInput input) {
+        if (input.fee() == null) {
+            return "fee(PG 수수료) 가 필요합니다. 없으면 0 을 보내세요.";
+        }
+        if (input.fee() < 0 || input.fee() >= input.amount()) {
+            return "fee 는 0 이상, amount 보다 작아야 합니다.";
+        }
+        return null;
     }
 
     private static String requireBuyer(PostingInput input) {

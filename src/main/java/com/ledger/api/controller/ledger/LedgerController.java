@@ -78,10 +78,11 @@ public class LedgerController {
                 LedgerTransactionWebResponse::from);
     }
 
-    @Operation(summary = "원장 기록 (예치금 충전, 결산 정리 분개)",
+    @Operation(summary = "원장 기록 (예치금 충전, 결산 정리 분개, PG 정산 입금)",
             description = "eventType 의 분개 규칙대로 거래와 분개를 기록하고 잔액에 전기한다. "
                     + "처음이면 201, 같은 (eventType, eventId) 가 이미 있으면 기록하지 않고 200 으로 기존 거래를 돌려준다. "
-                    + "API 로는 DEPOSIT_CHARGED, ADJUSTING_ENTRY 만 받는다.")
+                    + "API 로는 DEPOSIT_CHARGED, ADJUSTING_ENTRY 와 PG 정산 입금(*_SETTLEMENT_RECEIVED, amount 는 수수료 빼기 전 금액, "
+                    + "fee 는 PG 수수료)만 받는다.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "기록됨"),
             @ApiResponse(responseCode = "200", description = "이미 기록된 이벤트"),
@@ -99,7 +100,7 @@ public class LedgerController {
 
     @Operation(summary = "역분개",
             description = "거래의 분개를 차변·대변만 바꿔 같은 금액으로 기록(REVERSAL)해 그 거래를 되돌린다. "
-                    + "API 로 기록한 거래(DEPOSIT_CHARGED, ADJUSTING_ENTRY)만 받는다. 한 거래는 한 번만 역분개되며, "
+                    + "API 로 기록한 거래(예치금 충전, 결산 정리 분개, PG 정산 입금)만 받는다. 한 거래는 한 번만 역분개되며, "
                     + "처음이면 201, 이미 역분개했으면 200 으로 그 역분개를 돌려준다. 원 거래가 마감된 기간이어도 된다 "
                     + "(역분개의 effectiveAt 은 열린 기간이어야 한다).")
     @ApiResponses({

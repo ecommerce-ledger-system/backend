@@ -43,10 +43,34 @@ class LedgerEventTypeTest {
     }
 
     @Test
-    @DisplayName("API 로 직접 기록할 수 있는 이벤트는 예치금 충전과 결산 정리 분개뿐이다")
+    @DisplayName("API 로 직접 기록할 수 있는 이벤트는 예치금 충전, 결산 정리 분개, PG 정산 입금뿐이다")
     void manual() {
         assertThat(List.of(LedgerEventType.values()).stream().filter(LedgerEventType::isManual))
-                .containsExactly(LedgerEventType.DEPOSIT_CHARGED, LedgerEventType.ADJUSTING_ENTRY);
+                .containsExactly(LedgerEventType.DEPOSIT_CHARGED, LedgerEventType.ADJUSTING_ENTRY,
+                        LedgerEventType.CREDIT_CARD_SETTLEMENT_RECEIVED, LedgerEventType.BANK_TRANSFER_SETTLEMENT_RECEIVED,
+                        LedgerEventType.MOBILE_SETTLEMENT_RECEIVED);
+    }
+
+    @Test
+    @DisplayName("정산 입금: 보통예금 차변 금액 - 수수료, 지급수수료 차변 수수료 / 결제수단 채권 대변 금액")
+    void settlementReceived() {
+        assertThat(LedgerTransaction.postingsOf(LedgerEventType.CREDIT_CARD_SETTLEMENT_RECEIVED,
+                PostingInput.of(30_000).withFee(600))).containsExactly(
+                new Posting(new AccountRef.System(SystemAccount.ORDINARY_DEPOSIT), Direction.DEBIT, 29_400),
+                new Posting(new AccountRef.System(SystemAccount.COMMISSION_EXPENSE), Direction.DEBIT, 600),
+                new Posting(new AccountRef.System(SystemAccount.CARD_RECEIVABLE), Direction.CREDIT, 30_000));
+        assertThat(LedgerTransaction.postingsOf(LedgerEventType.MOBILE_SETTLEMENT_RECEIVED,
+                PostingInput.of(5_000).withFee(0))).containsExactly(
+                new Posting(new AccountRef.System(SystemAccount.ORDINARY_DEPOSIT), Direction.DEBIT, 5_000),
+                new Posting(new AccountRef.System(SystemAccount.MOBILE_RECEIVABLE), Direction.CREDIT, 5_000));
+        assertThat(LedgerEventType.BANK_TRANSFER_SETTLEMENT_RECEIVED.postings(PostingInput.of(1_000).withFee(10)))
+                .last().extracting(p -> ((AccountRef.System) p.account()).account())
+                .isEqualTo(SystemAccount.BANK_TRANSFER_RECEIVABLE);
+
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.CREDIT_CARD_SETTLEMENT_RECEIVED,
+                PostingInput.of(1_000))).isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("fee");
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.CREDIT_CARD_SETTLEMENT_RECEIVED,
+                PostingInput.of(1_000).withFee(1_000))).isInstanceOf(InvalidLedgerRequestException.class);
     }
 
     @Test
