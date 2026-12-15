@@ -26,6 +26,7 @@ import static com.ledger.api.ledger.domain.SystemAccount.RETAINED_EARNINGS;
  * 모든 규칙은 차변 합 = 대변 합이다.
  *
  * <p>{@link #isManual()} 인 이벤트만 API 로 직접 기록할 수 있다. 나머지는 주문 유스케이스가 주문과 같은 트랜잭션에서 기록한다.
+ * PG 정산 입금도 결제완료 직후 주문 유스케이스가 함께 기록한다 (카드·휴대폰 결제 취소면 정산 회수도 함께).
  */
 public enum LedgerEventType {
 
@@ -204,10 +205,10 @@ public enum LedgerEventType {
     },
 
     /**
-     * 카드 정산 입금: PG 가 카드 결제 대금에서 수수료를 떼고 보낸 돈이 들어왔다.
+     * 카드 정산 입금: 결제완료 직후 PG 가 카드 결제 대금에서 수수료를 떼고 보낸 돈이 들어왔다.
      * 보통예금(1100) 차변 amount - fee, 지급수수료(5100) 차변 fee (0원이면 생략) / 카드 매출채권(1111) 대변 amount
      */
-    CREDIT_CARD_SETTLEMENT_RECEIVED(true) {
+    CREDIT_CARD_SETTLEMENT_RECEIVED(false) {
         @Override
         public String validate(PostingInput input) {
             return requireSettlementFee(input);
@@ -220,7 +221,7 @@ public enum LedgerEventType {
     },
 
     /** 계좌이체 정산 입금: 보통예금(1100) amount - fee, 지급수수료(5100) fee / 계좌이체 미수금(1120) amount */
-    BANK_TRANSFER_SETTLEMENT_RECEIVED(true) {
+    BANK_TRANSFER_SETTLEMENT_RECEIVED(false) {
         @Override
         public String validate(PostingInput input) {
             return requireSettlementFee(input);
@@ -233,7 +234,7 @@ public enum LedgerEventType {
     },
 
     /** 휴대폰 결제 정산 입금: 보통예금(1100) amount - fee, 지급수수료(5100) fee / 휴대폰 결제 미수금(1130) amount */
-    MOBILE_SETTLEMENT_RECEIVED(true) {
+    MOBILE_SETTLEMENT_RECEIVED(false) {
         @Override
         public String validate(PostingInput input) {
             return requireSettlementFee(input);
@@ -242,6 +243,35 @@ public enum LedgerEventType {
         @Override
         public List<Posting> postings(PostingInput input) {
             return settlementReceived(MOBILE_RECEIVABLE, input);
+        }
+    },
+
+    /**
+     * 카드 정산 회수 (정산 입금 후 결제 취소): PG 가 입금했던 돈과 수수료를 돌려받는다. 카드 정산 입금의 반대.
+     * 카드 매출채권(1111) 차변 amount / 보통예금(1100) 대변 amount - fee, 지급수수료(5100) 대변 fee (0원이면 생략)
+     */
+    CREDIT_CARD_SETTLEMENT_CANCELLED(false) {
+        @Override
+        public String validate(PostingInput input) {
+            return requireSettlementFee(input);
+        }
+
+        @Override
+        public List<Posting> postings(PostingInput input) {
+            return settlementCancelled(CARD_RECEIVABLE, input);
+        }
+    },
+
+    /** 휴대폰 결제 정산 회수: 휴대폰 결제 미수금(1130) amount / 보통예금(1100) amount - fee, 지급수수료(5100) fee */
+    MOBILE_SETTLEMENT_CANCELLED(false) {
+        @Override
+        public String validate(PostingInput input) {
+            return requireSettlementFee(input);
+        }
+
+        @Override
+        public List<Posting> postings(PostingInput input) {
+            return settlementCancelled(MOBILE_RECEIVABLE, input);
         }
     },
 
@@ -308,7 +338,7 @@ public enum LedgerEventType {
     /** 분개 규칙. {@link #validate(PostingInput)} 를 통과한 입력에만 부른다. */
     public abstract List<Posting> postings(PostingInput input);
 
-    /** API 로 직접 기록할 수 있는 이벤트 (예치금 충전, 결산 정리 분개, PG 정산 입금) */
+    /** API 로 직접 기록할 수 있는 이벤트 (예치금 충전, 결산 정리 분개) */
     public boolean isManual() {
         return manual;
     }
@@ -373,6 +403,16 @@ public enum LedgerEventType {
         return fee > 0
                 ? List.of(cash, debit(system(COMMISSION_EXPENSE), fee), settled)
                 : List.of(cash, settled);
+    }
+
+    /** 정산 회수: 정산 입금의 반대. 채권이 다시 늘고, 보통예금과 지급수수료가 입금 때만큼 준다 */
+    private static List<Posting> settlementCancelled(SystemAccount receivable, PostingInput input) {
+        long fee = input.fee();
+        Posting restored = debit(system(receivable), input.amount());
+        Posting cash = credit(system(ORDINARY_DEPOSIT), input.amount() - fee);
+        return fee > 0
+                ? List.of(restored, cash, credit(system(COMMISSION_EXPENSE), fee))
+                : List.of(restored, cash);
     }
 
     private static String requireSettlementFee(PostingInput input) {

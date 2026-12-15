@@ -64,7 +64,16 @@ class DemoDataControllerTest {
 
         String transactions = body(get("/api/v1/ledger/transactions?size=100"));
         List<String> eventTypes = JsonPath.read(transactions, "$.content[*].eventType");
-        assertThat(eventTypes).contains("DEPOSIT_CHARGED", "PURCHASE_CONFIRMED", "REVERSAL");
+        assertThat(eventTypes).contains("DEPOSIT_CHARGED", "PURCHASE_CONFIRMED", "CREDIT_CARD_SETTLEMENT_RECEIVED");
+        // 결제완료 직후 정산 입금이 기록되므로 미수금은 남지 않는다
+        String accounts = body(get("/api/v1/ledger/trial-balance"));
+        for (String code : List.of("1111", "1120", "1130")) {
+            List<Integer> balance = JsonPath.read(accounts, "$[?(@.accountCode == '" + code + "')].balance");
+            assertThat(balance).containsExactly(0);
+        }
+        // 중복 충전의 역분개 (지난달 초)
+        String reversals = body(get("/api/v1/ledger/transactions?eventType=REVERSAL"));
+        assertThat((Integer) JsonPath.read(reversals, "$.totalElements")).isPositive();
 
         mockMvc.perform(post(URL))
                 .andExpect(status().isConflict())

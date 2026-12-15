@@ -46,9 +46,23 @@ class LedgerEventTypeTest {
     @DisplayName("API 로 직접 기록할 수 있는 이벤트는 예치금 충전, 결산 정리 분개, PG 정산 입금뿐이다")
     void manual() {
         assertThat(List.of(LedgerEventType.values()).stream().filter(LedgerEventType::isManual))
-                .containsExactly(LedgerEventType.DEPOSIT_CHARGED, LedgerEventType.ADJUSTING_ENTRY,
-                        LedgerEventType.CREDIT_CARD_SETTLEMENT_RECEIVED, LedgerEventType.BANK_TRANSFER_SETTLEMENT_RECEIVED,
-                        LedgerEventType.MOBILE_SETTLEMENT_RECEIVED);
+                .containsExactly(LedgerEventType.DEPOSIT_CHARGED, LedgerEventType.ADJUSTING_ENTRY);
+    }
+
+    @Test
+    @DisplayName("정산 회수: 결제수단 채권 차변 금액 / 보통예금 대변 금액 - 수수료, 지급수수료 대변 수수료")
+    void settlementCancelled() {
+        assertThat(LedgerTransaction.postingsOf(LedgerEventType.CREDIT_CARD_SETTLEMENT_CANCELLED,
+                PostingInput.of(30_000).withFee(660))).containsExactly(
+                new Posting(new AccountRef.System(SystemAccount.CARD_RECEIVABLE), Direction.DEBIT, 30_000),
+                new Posting(new AccountRef.System(SystemAccount.ORDINARY_DEPOSIT), Direction.CREDIT, 29_340),
+                new Posting(new AccountRef.System(SystemAccount.COMMISSION_EXPENSE), Direction.CREDIT, 660));
+        assertThat(LedgerTransaction.postingsOf(LedgerEventType.MOBILE_SETTLEMENT_CANCELLED,
+                PostingInput.of(20).withFee(0))).containsExactly(
+                new Posting(new AccountRef.System(SystemAccount.MOBILE_RECEIVABLE), Direction.DEBIT, 20),
+                new Posting(new AccountRef.System(SystemAccount.ORDINARY_DEPOSIT), Direction.CREDIT, 20));
+        assertThatThrownBy(() -> LedgerTransaction.postingsOf(LedgerEventType.MOBILE_SETTLEMENT_CANCELLED,
+                PostingInput.of(1_000))).isInstanceOf(InvalidLedgerRequestException.class).hasMessageContaining("fee");
     }
 
     @Test

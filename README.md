@@ -52,7 +52,7 @@ API로 데모 데이터를 만들고 지울 수 있습니다. 앱이 뜰 때 자
 
 - 회원 10명(구매자 `buyer1~6@seed.example.com`, 판매자 `seller1~4@seed.example.com`)과 예치금 충전, 중복 충전의 역분개
 - 하루 1~3건의 주문: 카드·계좌이체·휴대폰, 예치금 미사용·일부·전액, 미결제·결제 전 취소·결제 후 취소·준비 중 취소·배송 중·구매확정·반품
-- 결제일 +2일 10:00 PG 정산 입금(수수료 차감)과 지난달 말 미정산분 PG 수수료 미지급비용 계상(자동 역분개)
+- 결제완료 직후 PG 정산 입금(수수료 차감), 카드·휴대폰 결제 취소면 정산 회수
 - 모두 실제 API와 같은 유스케이스로, 그 사건이 일어난 과거 시각에 기록합니다. 지금보다 뒤의 사건은 만들지 않습니다.
 
 **기간 마감은 하지 않습니다.** 지난달은 `POST /api/v1/ledger/periods/{지난달}/close`로 바로 마감해 볼 수 있고, 이번 달에는 이어서 주문·기록을 넣을 수 있습니다.
@@ -99,7 +99,7 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 | 메서드 | 경로 | 설명 | 성공 응답 |
 |---|---|---|---|
 | `GET` | `/api/v1/ledger/transactions` | 원장 거래 목록, 분개 포함 (`referenceId`, `eventType`, `page`, `size`, 최신 순) | `200` |
-| `POST` | `/api/v1/ledger/transactions` | 예치금 충전(`DEPOSIT_CHARGED`), 결산 정리 분개(`ADJUSTING_ENTRY`), PG 정산 입금(`*_SETTLEMENT_RECEIVED`) 기록 | `201`, 이미 있으면 `200` |
+| `POST` | `/api/v1/ledger/transactions` | 예치금 충전(`DEPOSIT_CHARGED`), 결산 정리 분개(`ADJUSTING_ENTRY`) 기록 | `201`, 이미 있으면 `200` |
 | `POST` | `/api/v1/ledger/transactions/{transactionId}/reverse` | 역분개 (`effectiveAt`, `memo` 선택, 본문 생략 가능) | `201`, 이미 역분개했으면 `200` |
 | `GET` | `/api/v1/ledger/trial-balance` | 시산표: 모든 계정의 지금 잔액 (수정 전·후는 기간 시산표로) | `200` |
 | `GET` | `/api/v1/ledger/accounts/members/{memberId}` | 회원 예치금 계정과 잔액 (계정이 없으면 `404`) | `200` |
@@ -111,8 +111,9 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 | `POST` | `/api/v1/ledger/periods/{period}/reopen` | 기간 마감 취소 (가장 최근에 마감한 기간만). 다시 열린 그 기간 시산표를 돌려줌 | `200` |
 
 - 같은 (`eventType`, `eventId`)는 한 번만 기록됩니다. 다시 보내면 기록하지 않고 기존 거래를 `200`으로 돌려줍니다.
-- API로 기록할 수 있는 이벤트는 예치금 충전, 결산 정리 분개, PG 정산 입금뿐입니다. 주문 이벤트(결제완료·취소·구매확정·예치금 예약 등)를 보내면 `400`입니다.
-- PG 정산 입금(`CREDIT_CARD_SETTLEMENT_RECEIVED`, `BANK_TRANSFER_SETTLEMENT_RECEIVED`, `MOBILE_SETTLEMENT_RECEIVED`)은 PG가 결제 대금에서 수수료를 떼고 보낸 돈이 **실제로 들어왔을 때** 기록합니다. `amount`는 정산 대상 결제 금액 합(수수료 빼기 전), `fee`는 PG 수수료(없으면 0)입니다. 결제수단 채권(1111/1120/1130)이 `amount`만큼 줄고, 보통예금(1100)이 `amount - fee`, 지급수수료(5100)가 `fee`만큼 늡니다.
+- API로 기록할 수 있는 이벤트는 예치금 충전, 결산 정리 분개뿐입니다. 주문 이벤트(결제완료·취소·구매확정·예치금 예약 등)와 PG 정산 입금·회수를 보내면 `400`입니다.
+- PG 정산 입금(`CREDIT_CARD_SETTLEMENT_RECEIVED`, `BANK_TRANSFER_SETTLEMENT_RECEIVED`, `MOBILE_SETTLEMENT_RECEIVED`)은 주문이 결제완료되면 결제완료 분개 바로 뒤에 같은 트랜잭션에서 함께 기록됩니다. 결제 금액 전체가 정산 대상이고, 수수료는 카드 2.2%, 계좌이체 1.0%, 휴대폰 3.5%(원 미만 버림)입니다. 결제수단 채권(1111/1120/1130)이 결제 금액만큼 줄고, 보통예금(1100)이 결제 금액 - 수수료, 지급수수료(5100)가 수수료만큼 늡니다.
+- 카드·휴대폰 결제를 결제 후 취소하면 결제취소 분개와 함께 정산 회수(`CREDIT_CARD_SETTLEMENT_CANCELLED`, `MOBILE_SETTLEMENT_CANCELLED`)를 기록합니다. PG가 입금액과 수수료를 돌려받아 채권은 0, 보통예금과 지급수수료는 결제 전으로 돌아갑니다. 계좌이체 취소는 구매자 예치금으로 돌려주므로 정산 입금은 그대로입니다.
 - 예치금 충전은 `memberId`가 필요하고, 없는 회원이면 `400`입니다. 결산 정리 분개는 `adjustmentType`(`ACCRUED_REVENUE`, `ACCRUED_EXPENSE`, `PREPAID_EXPENSE`, `UNEARNED_REVENUE`, `BAD_DEBT_ALLOWANCE`)이 필요합니다.
 - 회원 예치금 계정은 가입할 때 만들어지고(코드 `10000 + 회원 id`), 그 전에 가입한 회원은 처음 쓸 때 만들어집니다.
 - 회원 예치금은 0원 아래로 내려가지 않습니다. 같은 회원 예치금으로 동시에 주문해도 잔액 잠금으로 줄을 세웁니다.
@@ -128,9 +129,9 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 | 주문 이벤트 | 원장 이벤트 | 분개 |
 |---|---|---|
 | 주문 생성 (예치금 사용) | `DEPOSIT_RESERVED` | 구매자 예치금 → 예치금 결제 예약금(2110) |
-| 결제완료 `PAID` | 결제수단별 `*_PAYMENT_COMPLETED` + `DEPOSIT_PAYMENT_COMPLETED` | 미수금(1111/1120/1130) → 주문결제보관금(2100), 2110 → 2100 |
+| 결제완료 `PAID` | 결제수단별 `*_PAYMENT_COMPLETED` + `*_SETTLEMENT_RECEIVED` + `DEPOSIT_PAYMENT_COMPLETED` | 미수금(1111/1120/1130) → 주문결제보관금(2100), 바로 PG 정산 입금(미수금 → 보통예금 + 지급수수료), 2110 → 2100 |
 | 결제 전 취소 `CREATED → CANCELLED` | `DEPOSIT_RESERVATION_RELEASED` | 2110 → 구매자 예치금 |
-| 결제 후 취소 `PAID·PREPARING → CANCELLED` | 결제수단별 `*_PAYMENT_CANCELLED` + `DEPOSIT_PAYMENT_CANCELLED` | 카드·휴대폰은 역분개, 계좌이체와 예치금은 구매자 예치금으로 환불 |
+| 결제 후 취소 `PAID·PREPARING → CANCELLED` | 결제수단별 `*_PAYMENT_CANCELLED` (+ 카드·휴대폰 `*_SETTLEMENT_CANCELLED`) + `DEPOSIT_PAYMENT_CANCELLED` | 카드·휴대폰은 역분개하고 PG 가 입금액·수수료를 회수, 계좌이체와 예치금은 구매자 예치금으로 환불 |
 | 구매확정 `CONFIRMED` | `PURCHASE_CONFIRMED` | 2100 → 판매자 예치금(금액 - 수수료) + 판매수수료 수익(4100) |
 
 금액이 0원인 줄은 기록하지 않습니다. 원장 기록이 실패하면(예치금 부족 등) 주문 변경도 함께 롤백됩니다.
