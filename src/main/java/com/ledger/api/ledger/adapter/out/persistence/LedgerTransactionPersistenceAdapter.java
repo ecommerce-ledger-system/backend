@@ -4,6 +4,7 @@ import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.common.page.PageResult;
 import com.ledger.api.ledger.application.port.out.LedgerTransactionRepositoryPort;
 import com.ledger.api.ledger.domain.AccountEntryLine;
+import com.ledger.api.ledger.domain.AccountMovement;
 import com.ledger.api.ledger.domain.Direction;
 import com.ledger.api.ledger.domain.LedgerConcurrentModificationException;
 import com.ledger.api.ledger.domain.LedgerEventType;
@@ -13,6 +14,7 @@ import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -39,12 +41,18 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
     }
 
     @Override
+    public Optional<LedgerTransaction> findById(long transactionId) {
+        return transactions.findById(transactionId)
+                .map(t -> LedgerMapper.toDomain(t, entries.findByTransactionIdInOrderByIdAsc(List.of(t.getId()))));
+    }
+
+    @Override
     public LedgerTransaction save(LedgerTransaction transaction) {
         LedgerTransactionJpaEntity saved;
         try {
             saved = transactions.saveAndFlush(new LedgerTransactionJpaEntity(transaction.getEventType(),
                     transaction.getEventId(), transaction.getReferenceId(), transaction.getEffectiveAt(),
-                    transaction.getRecordedAt(), transaction.getMemo()));
+                    transaction.getRecordedAt(), transaction.getMemo(), transaction.getReversalOf()));
         } catch (DataIntegrityViolationException e) {
             throw new LedgerConcurrentModificationException(
                     transaction.getEventType() + " " + transaction.getEventId(), e);
@@ -88,5 +96,34 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
         return sums.entrySet().stream()
                 .map(e -> new LedgerTransaction.BalanceDelta(e.getKey(), e.getValue()[0], e.getValue()[1]))
                 .toList();
+    }
+
+    @Override
+    public List<AccountMovement> sumByAccount(Instant from, Instant to) {
+        List<Object[]> rows = from == null
+                ? entries.sumByAccountDirectionAndEventBefore(to)
+                : entries.sumByAccountDirectionAndEventBetween(from, to);
+        Map<Long, AccountMovement> sums = new TreeMap<>();
+        for (Object[] row : rows) {
+            long accountId = (Long) row[0];
+            AccountMovement part = AccountMovement.of(accountId, (Direction) row[1], ((Number) row[4]).longValue(),
+                    (LedgerEventType) row[2], (LedgerEventType) row[3]);
+            sums.merge(accountId, part, AccountMovement::plus);
+        }
+        return List.copyOf(sums.values());
+    }
+
+    @Override
+    public Optional<Instant> findEarliestEffectiveAt(Instant from, Instant to) {
+        return (from == null
+                ? transactions.findFirstByEffectiveAtLessThanOrderByEffectiveAtAsc(to)
+                : transactions.findFirstByEffectiveAtGreaterThanEqualAndEffectiveAtLessThanOrderByEffectiveAtAsc(from, to))
+                .map(LedgerTransactionJpaEntity::getEffectiveAt);
+    }
+
+    @Override
+    public void deleteAll() {
+        entries.deleteAllInBatch();
+        transactions.deleteAllInBatch();
     }
 }

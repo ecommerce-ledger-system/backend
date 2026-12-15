@@ -39,6 +39,26 @@ JDK 21 이상이 필요합니다. 별도의 데이터베이스 설치는 필요 
 
 데이터는 `./data/ledger.mv.db`에 저장되어 재시작해도 남습니다. 매번 초기화하려면 `application.yml`의 URL을 `jdbc:h2:mem:ledger`로 바꿉니다.
 
+### 데모 데이터
+
+API로 데모 데이터를 만들고 지울 수 있습니다. 앱이 뜰 때 자동으로 만들지는 않습니다.
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| `POST` | `/api/v1/admin/demo-data` | **지난달 1일부터 지금까지**의 데모 데이터 생성 (`201`). 데이터가 하나라도 있으면 `409` |
+| `DELETE` | `/api/v1/admin/demo-data` | **전체 초기화** (`204`). 회원, 주문·이력, 원장 거래·분개, 회원 예치금 계정, 마감 기간을 지우고 시스템 계정 잔액을 0으로 되돌림. API로 직접 넣은 데이터도 함께 지워짐 |
+
+만드는 데이터:
+
+- 회원 10명(구매자 `buyer1~6@seed.example.com`, 판매자 `seller1~4@seed.example.com`)과 예치금 충전, 중복 충전의 역분개
+- 하루 1~3건의 주문: 카드·계좌이체·휴대폰, 예치금 미사용·일부·전액, 미결제·결제 전 취소·결제 후 취소·준비 중 취소·배송 중·구매확정·반품
+- 결제일 +2일 10:00 PG 정산 입금(수수료 차감)과 지난달 말 미정산분 PG 수수료 미지급비용 계상(자동 역분개)
+- 모두 실제 API와 같은 유스케이스로, 그 사건이 일어난 과거 시각에 기록합니다. 지금보다 뒤의 사건은 만들지 않습니다.
+
+**기간 마감은 하지 않습니다.** 지난달은 `POST /api/v1/ledger/periods/{지난달}/close`로 바로 마감해 볼 수 있고, 이번 달에는 이어서 주문·기록을 넣을 수 있습니다.
+
+인증이 없으므로 `app.demo-data.enabled: false`이면 이 API가 등록되지 않습니다(운영에서는 끄세요). `app.demo-data.random-seed`가 같으면 같은 시각에 만들었을 때 같은 데이터가 나옵니다.
+
 ## API
 
 | 메서드 | 경로 | 설명 | 성공 응답 |
@@ -57,6 +77,8 @@ JDK 21 이상이 필요합니다. 별도의 데이터베이스 설치는 필요 
 | `POST` | `/api/v1/orders/{orderNo}/status` | 주문 상태 변경 (`X-Member-Id` = 구매자 또는 판매자) | `200` |
 | `GET` | `/api/v1/admin/orders` | 전체 주문 목록 (`page`, `size`, 최근 주문 순) | `200` |
 | `GET` | `/api/v1/admin/orders/histories` | 전체 주문 변경 이력 (`page`, `size`, 최신 순) | `200` |
+| `POST` | `/api/v1/admin/demo-data` | 데모 데이터 생성 (지난달 1일 ~ 지금, 데이터가 있으면 `409`) | `201` |
+| `DELETE` | `/api/v1/admin/demo-data` | 전체 데이터 초기화 | `204` |
 
 - 인증이 없으므로 요청한 회원은 `X-Member-Id` 헤더로 보냅니다. 없으면 `400`입니다.
 - 저장 금액 = 예치금(`depositAmount`, 기본 0) + 결제 총액(`totalAmount`)이고, 수수료는 저장 금액의 10%(원 미만 버림)입니다.
@@ -77,17 +99,29 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 | 메서드 | 경로 | 설명 | 성공 응답 |
 |---|---|---|---|
 | `GET` | `/api/v1/ledger/transactions` | 원장 거래 목록, 분개 포함 (`referenceId`, `eventType`, `page`, `size`, 최신 순) | `200` |
-| `POST` | `/api/v1/ledger/transactions` | 예치금 충전(`DEPOSIT_CHARGED`), 결산 정리 분개(`ADJUSTING_ENTRY`) 기록 | `201`, 이미 있으면 `200` |
+| `POST` | `/api/v1/ledger/transactions` | 예치금 충전(`DEPOSIT_CHARGED`), 결산 정리 분개(`ADJUSTING_ENTRY`), PG 정산 입금(`*_SETTLEMENT_RECEIVED`) 기록 | `201`, 이미 있으면 `200` |
+| `POST` | `/api/v1/ledger/transactions/{transactionId}/reverse` | 역분개 (`effectiveAt`, `memo` 선택, 본문 생략 가능) | `201`, 이미 역분개했으면 `200` |
 | `GET` | `/api/v1/ledger/trial-balance` | 시산표 (`adjusted=true` 수정 후, `false` 결산 정리 분개를 뺀 수정 전) | `200` |
 | `GET` | `/api/v1/ledger/accounts/members/{memberId}` | 회원 예치금 계정과 잔액 (계정이 없으면 `404`) | `200` |
 | `GET` | `/api/v1/ledger/accounts/{accountId}` | 계정과 잔액 | `200` |
 | `GET` | `/api/v1/ledger/accounts/{accountId}/entries` | 계정별 원장 (`page`, `size`, 최신 순) | `200` |
+| `GET` | `/api/v1/ledger/periods` | 마감한 회계 기간 목록 (최신 순) | `200` |
+| `GET` | `/api/v1/ledger/periods/{period}/trial-balance` | 기간 시산표 (`period` 예: `2026-11`). 당기순이익, 계정별 기초 잔액, 기간 차변·대변, 정리·마감 분개 몫, 수정 전·후·마감 후 기말 잔액 | `200` |
+| `POST` | `/api/v1/ledger/periods/{period}/close` | 기간 마감 (마감 분개 기록 포함). 그 기간 시산표를 돌려줌 | `200` |
+| `POST` | `/api/v1/ledger/periods/{period}/reopen` | 기간 마감 취소 (가장 최근에 마감한 기간만). 다시 열린 그 기간 시산표를 돌려줌 | `200` |
 
 - 같은 (`eventType`, `eventId`)는 한 번만 기록됩니다. 다시 보내면 기록하지 않고 기존 거래를 `200`으로 돌려줍니다.
-- API로 기록할 수 있는 이벤트는 둘뿐입니다. 주문 이벤트(결제완료·취소·구매확정·예치금 예약 등)를 보내면 `400`입니다.
+- API로 기록할 수 있는 이벤트는 예치금 충전, 결산 정리 분개, PG 정산 입금뿐입니다. 주문 이벤트(결제완료·취소·구매확정·예치금 예약 등)를 보내면 `400`입니다.
+- PG 정산 입금(`CREDIT_CARD_SETTLEMENT_RECEIVED`, `BANK_TRANSFER_SETTLEMENT_RECEIVED`, `MOBILE_SETTLEMENT_RECEIVED`)은 PG가 결제 대금에서 수수료를 떼고 보낸 돈이 **실제로 들어왔을 때** 기록합니다. `amount`는 정산 대상 결제 금액 합(수수료 빼기 전), `fee`는 PG 수수료(없으면 0)입니다. 결제수단 채권(1111/1120/1130)이 `amount`만큼 줄고, 보통예금(1100)이 `amount - fee`, 지급수수료(5100)가 `fee`만큼 늡니다.
 - 예치금 충전은 `memberId`가 필요하고, 없는 회원이면 `400`입니다. 결산 정리 분개는 `adjustmentType`(`ACCRUED_REVENUE`, `ACCRUED_EXPENSE`, `PREPAID_EXPENSE`, `UNEARNED_REVENUE`, `BAD_DEBT_ALLOWANCE`)이 필요합니다.
 - 회원 예치금 계정은 가입할 때 만들어지고(코드 `10000 + 회원 id`), 그 전에 가입한 회원은 처음 쓸 때 만들어집니다.
 - 회원 예치금은 0원 아래로 내려가지 않습니다. 같은 회원 예치금으로 동시에 주문해도 잔액 잠금으로 줄을 세웁니다.
+- 회계 기간은 한국 시간 기준 한 달이고, 거래는 `effectiveAt`이 속한 달에 들어갑니다. 끝난 달만, 오래된 달부터 차례로 마감할 수 있습니다(거래가 없는 달은 건너뛸 수 있음). 끝나지 않은 달, 이미 마감한 달, 앞 달에 마감 안 된 거래가 있으면 `409`입니다.
+- 마감할 때 마감 분개(`CLOSING_ENTRY`)를 기록합니다. 수익·비용 계정 잔액을 0으로 만들고 당기순이익을 이익잉여금(3100)으로 넘깁니다. 그 달 마지막 순간(끝 1µs 전)으로 기록되고, 손익이 없으면 기록하지 않습니다. API로는 보낼 수 없습니다.
+- 역분개는 거래의 분개를 차변·대변만 바꿔 같은 금액으로 기록(`REVERSAL`)합니다. API로 기록한 거래(충전, 결산 정리 분개)만 되돌릴 수 있고(주문 거래·마감 분개·역분개는 `400`), 한 거래는 한 번만 역분개됩니다. `effectiveAt`(없으면 지금)이 마감된 달이거나 회원 예치금이 0 아래로 내려가면 `409`입니다. 원 거래가 마감된 달이어도 역분개는 열린 달에 기록할 수 있습니다.
+- 결산 정리 분개에 `"autoReverse": true`를 주면 다음 달 1일 00:00(한국 시간)자 역분개도 함께 기록합니다(자동 역분개). 다음 달 실제 입금·지급을 평소 계정으로 기록해도 이중으로 잡히지 않게 할 때 씁니다(주로 `ACCRUED_REVENUE`, `ACCRUED_EXPENSE`). 다른 이벤트에 주면 `400`입니다.
+- 마감 취소는 가장 최근에 마감한 달부터 차례로 합니다(아니면 `409`). 저장한 기간 잔액을 지우고 마감 분개를 역분개하므로, 그 달로 다시 기록하고 다시 마감할 수 있습니다.
+- 마감한 기간으로는 기록할 수 없습니다. `effectiveAt`이 마감된 달이면 원장 기록 API와, 그 기록을 부르는 주문 API 모두 `409`입니다.
 
 주문과 원장 기록은 아래처럼 이어집니다 (`order:{주문 번호}`가 `referenceId`).
 
@@ -231,7 +265,7 @@ controller ──► usecase ──► {member,order,ledger}/application ──�
 | DB | PostgreSQL + Flyway V1~V7 | H2 + `ddl-auto: update`, 시스템 계정 16개는 기동할 때 없는 것만 채움 |
 | 잔액 전기 | `UPDATE … FROM` 한 문장으로 검사·갱신 | 잔액 행을 account id 순서로 쓰기 잠금한 뒤 도메인(`LedgerBalance.post`)이 검사·갱신 |
 | 회원 계정 코드 | 시퀀스로 10000부터 순번 | `10000 + 회원 id` |
-| `POST /transactions` 이벤트 | 13종 모두 | `DEPOSIT_CHARGED`, `ADJUSTING_ENTRY`만 (나머지는 주문 유스케이스가 기록) |
+| `POST /transactions` 이벤트 | 13종 모두 (마감 분개 `CLOSING_ENTRY`는 없었음) | `DEPOSIT_CHARGED`, `ADJUSTING_ENTRY`만 (나머지는 주문 유스케이스가 기록) |
 | 충전 회원 확인 | 하지 않음 | 없는 회원이면 `400` |
 | 없앤 API | — | `GET /transactions/{id}`, `GET /accounts`, `PUT /accounts/members/{id}` (dashboard가 쓰지 않거나 내부 호출용) |
 | 동시 기록 충돌 | 먼저 기록된 거래를 돌려줌 | `409` (다시 보내면 기존 거래를 `200`으로 돌려줌) |

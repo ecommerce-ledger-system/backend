@@ -1,5 +1,6 @@
 package com.ledger.api.ledger.application.port.out;
 
+import java.time.Instant;
 import com.ledger.api.ledger.domain.AccountBalance;
 import com.ledger.api.ledger.domain.LedgerAccount;
 import com.ledger.api.ledger.domain.LedgerBalance;
@@ -39,4 +40,7 @@ public interface LedgerAccountRepositoryPort {
 
     /** 잠근 잔액의 바뀐 값을 저장한다. */
     void saveBalance(LedgerBalance balance);
+
+    /** 회원 예치금 계정과 그 잔액을 지우고, 남은 시스템 계정 잔액을 0 으로 되돌린다. 데모 데이터 초기화에만 쓴다. */
+    void deleteMemberAccountsAndResetBalances(Instant now);
 }

@@ -2,11 +2,15 @@ package com.ledger.api.usecase.ledger.impl;
 
 import com.ledger.api.common.page.PageQuery;
 import com.ledger.api.common.page.PageResult;
+import com.ledger.api.ledger.application.LedgerPeriodService;
 import com.ledger.api.ledger.application.LedgerService;
+import com.ledger.api.ledger.domain.AccountingPeriod;
 import com.ledger.api.ledger.domain.LedgerEventType;
 import com.ledger.api.ledger.domain.LedgerTransaction;
 import com.ledger.api.usecase.ledger.ReadLedgerUseCase;
 import com.ledger.api.usecase.ledger.dto.AccountEntryAppResponse;
+import com.ledger.api.usecase.ledger.dto.AccountingPeriodAppResponse;
+import com.ledger.api.usecase.ledger.dto.PeriodTrialBalanceAppResponse;
 import com.ledger.api.usecase.ledger.dto.LedgerAccountAppResponse;
 import com.ledger.api.usecase.ledger.dto.LedgerTransactionAppResponse;
 import org.springframework.stereotype.Service;
@@ -20,9 +24,11 @@ import java.util.List;
 public class ReadLedgerUseCaseImpl implements ReadLedgerUseCase {
 
     private final LedgerService ledgerService;
+    private final LedgerPeriodService periodService;
 
-    public ReadLedgerUseCaseImpl(LedgerService ledgerService) {
+    public ReadLedgerUseCaseImpl(LedgerService ledgerService, LedgerPeriodService periodService) {
         this.ledgerService = ledgerService;
+        this.periodService = periodService;
     }
 
     @Override
@@ -55,6 +61,16 @@ public class ReadLedgerUseCaseImpl implements ReadLedgerUseCase {
     @Override
     public PageResult<AccountEntryAppResponse> readAccountEntries(long accountId, PageQuery pageQuery) {
         return ledgerService.findAccountEntries(accountId, pageQuery).map(AccountEntryAppResponse::from);
+    }
+
+    @Override
+    public List<AccountingPeriodAppResponse> readClosedPeriods() {
+        return periodService.findClosedPeriods().stream().map(AccountingPeriodAppResponse::from).toList();
+    }
+
+    @Override
+    public PeriodTrialBalanceAppResponse readPeriodTrialBalance(String period) {
+        return PeriodTrialBalanceAppResponse.from(periodService.trialBalance(AccountingPeriod.parseMonth(period)));
     }
 
     private static String blankToNull(String value) {

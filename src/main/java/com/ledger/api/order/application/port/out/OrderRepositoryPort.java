@@ -22,4 +22,7 @@ public interface OrderRepositoryPort {
 
     /** 최근 주문 순(주문 번호 내림차순)으로 조회한다. */
     PageResult<Order> findAll(PageQuery pageQuery);
+
+    /** 모든 주문을 지운다. 데모 데이터 초기화에만 쓴다. */
+    void deleteAll();
 }

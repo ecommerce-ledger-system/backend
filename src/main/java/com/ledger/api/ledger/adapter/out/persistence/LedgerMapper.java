@@ -35,7 +35,7 @@ final class LedgerMapper {
 
     static LedgerTransaction toDomain(LedgerTransactionJpaEntity t, List<LedgerEntryJpaEntity> entries) {
         return LedgerTransaction.reconstitute(t.getId(), t.getEventType(), t.getEventId(), t.getReferenceId(),
-                t.getEffectiveAt(), t.getRecordedAt(), t.getMemo(),
+                t.getEffectiveAt(), t.getRecordedAt(), t.getMemo(), t.getReversalOf(),
                 entries.stream().map(LedgerMapper::toDomain).toList());
     }
 }

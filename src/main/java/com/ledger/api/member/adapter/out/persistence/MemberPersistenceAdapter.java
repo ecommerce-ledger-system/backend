@@ -69,4 +69,9 @@ public class MemberPersistenceAdapter implements MemberRepositoryPort {
     public boolean existsById(Long id) {
         return jpaRepository.existsById(id);
     }
+
+    @Override
+    public void deleteAll() {
+        jpaRepository.deleteAllInBatch();
+    }
 }

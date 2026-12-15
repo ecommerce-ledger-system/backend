@@ -26,10 +26,13 @@ public class LedgerTransaction {
     /** 원장에 기록한 시각 */
     private final Instant recordedAt;
     private final String memo;
+    /** 역분개면 원 거래 id, 아니면 null */
+    private final Long reversalOf;
     private final List<LedgerEntry> entries;
 
     private LedgerTransaction(Long id, LedgerEventType eventType, String eventId, String referenceId,
-                              Instant effectiveAt, Instant recordedAt, String memo, List<LedgerEntry> entries) {
+                              Instant effectiveAt, Instant recordedAt, String memo, Long reversalOf,
+                              List<LedgerEntry> entries) {
         this.id = id;
         this.eventType = Objects.requireNonNull(eventType, "eventType은 필수입니다.");
         this.eventId = requireKey(eventId, "eventId");
@@ -40,6 +43,10 @@ public class LedgerTransaction {
             throw new InvalidLedgerRequestException("memo 는 " + MAX_MEMO_LENGTH + "자를 넘을 수 없습니다.");
         }
         this.memo = memo;
+        if ((eventType == LedgerEventType.REVERSAL) != (reversalOf != null)) {
+            throw new IllegalArgumentException("역분개만 원 거래 id 를 갖는다: eventType=" + eventType);
+        }
+        this.reversalOf = reversalOf;
         this.entries = List.copyOf(entries);
     }
 
@@ -56,7 +63,26 @@ public class LedgerTransaction {
         for (Posting posting : postings) {
             entries.add(LedgerEntry.create(accountIdOf.apply(posting.account()), posting.direction(), posting.amount(), now));
         }
-        return new LedgerTransaction(null, eventType, eventId, referenceId, effectiveAt, now, memo, entries);
+        return new LedgerTransaction(null, eventType, eventId, referenceId, effectiveAt, now, memo, null, entries);
+    }
+
+    /**
+     * 이 거래의 역분개: 같은 계정·금액에 차변·대변만 바꾼 새 거래. eventId 는 원 거래 id, referenceId 는 원 거래와 같다.
+     *
+     * @throws InvalidLedgerRequestException 역분개를 다시 역분개하려는 경우
+     */
+    public LedgerTransaction reversal(Instant effectiveAt, String memo, Instant now) {
+        if (id == null) {
+            throw new IllegalStateException("저장된 거래만 역분개할 수 있습니다.");
+        }
+        if (eventType == LedgerEventType.REVERSAL) {
+            throw new InvalidLedgerRequestException("역분개는 다시 역분개할 수 없습니다. transactionId=" + id);
+        }
+        List<LedgerEntry> reversed = entries.stream()
+                .map(e -> LedgerEntry.create(e.getAccountId(), e.getDirection().opposite(), e.getAmount(), now))
+                .toList();
+        return new LedgerTransaction(null, LedgerEventType.REVERSAL, String.valueOf(id), referenceId, effectiveAt, now,
+                memo, id, reversed);
     }
 
     /**
@@ -83,9 +109,10 @@ public class LedgerTransaction {
 
     public static LedgerTransaction reconstitute(Long id, LedgerEventType eventType, String eventId, String referenceId,
                                                  Instant effectiveAt, Instant recordedAt, String memo,
-                                                 List<LedgerEntry> entries) {
+                                                 Long reversalOf, List<LedgerEntry> entries) {
         Objects.requireNonNull(id, "id는 필수입니다.");
-        return new LedgerTransaction(id, eventType, eventId, referenceId, effectiveAt, recordedAt, memo, entries);
+        return new LedgerTransaction(id, eventType, eventId, referenceId, effectiveAt, recordedAt, memo, reversalOf,
+                entries);
     }
 
     /**
@@ -143,6 +170,10 @@ public class LedgerTransaction {
 
     public String getMemo() {
         return memo;
+    }
+
+    public Long getReversalOf() {
+        return reversalOf;
     }
 
     public List<LedgerEntry> getEntries() {

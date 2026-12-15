@@ -65,9 +65,13 @@ com.ledger.api
 │   │   ├── OrderController.java           주문 생성·상태 변경 (X-Member-Id 헤더)
 │   │   ├── AdminOrderController.java      전체 주문·전체 이력 조회
 │   │   └── dto/                           CreateOrder~, ChangeOrderStatus~, OrderStatus~, Order~, OrderHistory~
+│   ├── demo/
+│   │   ├── DemoDataController.java        데모 데이터 생성·전체 초기화 (app.demo-data.enabled 일 때만)
+│   │   └── dto/                           DemoDataWebResponse
 │   └── ledger/
-│       ├── LedgerController.java          거래 목록·기록, 시산표, 계정, 계정별 원장
-│       └── dto/                           PostLedgerTransaction~, LedgerTransaction~, LedgerEntry~, LedgerAccount~, AccountEntry~
+│       ├── LedgerController.java          거래 목록·기록, 시산표, 계정, 계정별 원장, 기간 목록·시산표·마감
+│       └── dto/                           PostLedgerTransaction~, LedgerTransaction~, LedgerEntry~, LedgerAccount~, AccountEntry~,
+│                                          AccountingPeriod~, PeriodTrialBalance~, PeriodAccountBalance~
 │
 ├── usecase/                               ← 유스케이스 계층 (도메인별 하위 패키지)
 │   ├── member/
@@ -83,9 +87,17 @@ com.ledger.api
 │   │   │                                  OrderAppResponse, OrderHistoryAppResponse
 │   │   ├── ledger/OrderLedgerPostings.java 주문 이벤트 → 원장 기록 요청 (어느 상태에 어떤 분개)
 │   │   └── impl/
+│   ├── demo/
+│   │   ├── DemoDataUseCase.java           데모 데이터 생성 / 전체 초기화
+│   │   ├── dto/                           DemoDataAppResponse
+│   │   ├── scenario/DemoDataScenario.java 지난달 1일 ~ 지금의 사건을 시각 순으로 다른 유스케이스에 실행
+│   │   └── impl/
 │   └── ledger/
 │       ├── PostLedgerTransactionUseCase.java  예치금 충전·결산 정리 분개 (충전은 회원 확인)
-│       ├── ReadLedgerUseCase.java         거래 목록, 시산표, 계정, 계정별 원장
+│       ├── ReadLedgerUseCase.java         거래 목록, 시산표, 계정, 계정별 원장, 마감 기간 목록, 기간 시산표
+│       ├── CloseAccountingPeriodUseCase.java  월 마감
+│       ├── ReopenAccountingPeriodUseCase.java 월 마감 취소
+│       ├── ReverseLedgerTransactionUseCase.java 역분개 (API 로 기록한 거래만)
 │       ├── dto/
 │       └── impl/
 │
@@ -119,31 +131,39 @@ com.ledger.api
 │
 ├── ledger/                                ← Ledger 도메인 (헥사고날)
 │   ├── domain/
-│   │   ├── LedgerEventType.java           이벤트 13종과 분개 규칙 (차변 합 = 대변 합), API 로 받는 이벤트 표시
+│   │   ├── LedgerEventType.java           이벤트 18종(PG 정산 입금·마감 분개·역분개 포함)과 분개 규칙 (차변 합 = 대변 합), API 로 받는 이벤트 표시
 │   │   ├── SystemAccount.java / AdjustmentType.java  시스템 계정과목 16개, 결산 정리 분개 종류
-│   │   ├── LedgerTransaction.java / LedgerEntry.java  거래와 분개 (INSERT 전용), 계정별 전기 금액
+│   │   ├── LedgerTransaction.java / LedgerEntry.java  거래와 분개 (INSERT 전용), 계정별 전기 금액, 역분개 생성
 │   │   ├── LedgerAccount.java / LedgerBalance.java    계정, 잔액 (회원 예치금은 0 아래로 못 내려감)
+│   │   ├── AccountingPeriod.java          회계 기간 (한국 시간 기준 한 달), 마감 가능 시점
+│   │   ├── ClosingLine.java               마감 분개로 0 으로 만들 손익 계정과 잔액
+│   │   ├── PeriodBalance.java / AccountMovement.java / PeriodTrialBalance.java  기간 잔액, 기간 분개 합계, 기간 시산표
 │   │   └── *Exception.java                400 / 404 / 409 / 500 으로 번역되는 업무 예외
 │   ├── application/
-│   │   ├── LedgerService.java             기록·전기·조회 (MANDATORY), 회원 계정 확보
-│   │   └── port/out/                      LedgerAccountRepositoryPort, LedgerTransactionRepositoryPort
-│   └── adapter/out/persistence/           4개 테이블 JPA 구현, 잔액 쓰기 잠금, SystemAccountInitializer
+│   │   ├── LedgerService.java             기록·전기·조회 (MANDATORY), 회원 계정 확보, 마감된 기간 기록 거부
+│   │   ├── LedgerPeriodService.java       월 마감, 기간 시산표 (MANDATORY)
+│   │   └── port/out/                      LedgerAccountRepositoryPort, LedgerTransactionRepositoryPort,
+│   │                                      AccountingPeriodRepositoryPort
+│   └── adapter/out/persistence/           6개 테이블 JPA 구현, 잔액 쓰기 잠금, SystemAccountInitializer
 │
 ├── common/                                ← 도메인에 종속되지 않는 공통 기반
 │   ├── exception/
 │   │   ├── BusinessException.java         모든 업무 예외의 최상위 (abstract)
 │   │   ├── ErrorCode.java                 NOT_FOUND / INVALID_INPUT / FORBIDDEN / CONFLICT / INTERNAL_ERROR
 │   │   ├── NotFoundException.java
-│   │   └── InvalidInputException.java
+│   │   ├── InvalidInputException.java
+│   │   └── ConflictException.java         지금 상태에서 처리할 수 없음 (409)
 │   ├── page/
 │   │   ├── PageQuery.java                 페이지 요청 (프레임워크 중립)
 │   │   └── PageResult.java                페이지 결과 (프레임워크 중립)
+│   ├── time/
+│   │   └── OverridableClock.java          평소엔 실제 시각, at() 안에서만 그 스레드의 시각을 바꾸는 Clock
 │   └── web/
 │       ├── GlobalExceptionHandler.java    예외 → HTTP 번역이 일어나는 유일한 지점
 │       └── ErrorResponse.java
 │
 └── config/
-    ├── AppConfig.java                     Clock 빈 (테스트에서 시각 고정용)
+    ├── AppConfig.java                     Clock 빈 (OverridableClock)
     └── OpenApiConfig.java                 OpenAPI 문서 메타데이터
 ```
 
@@ -194,6 +214,21 @@ HTTP를 유스케이스 호출로 번역하는 일만 한다.
 - `domain/LedgerBalance.post` — 정상 잔액 방향 기준으로 잔액을 더한다. 회원 계정(회원 예치금)이 0 아래로 내려가면 `InsufficientDepositException`(409)을 던지고 바꾸지 않는다.
 - `application/LedgerService` — 같은 (eventType, eventId)가 있으면 기존 거래를 돌려준다(멱등). 없으면 거래·분개를 INSERT하고, 계정별로 합친 금액을 **account id 오름차순으로 잔액을 쓰기 잠금하며** 전기한다. 같은 순서로 잠그므로 동시 전기끼리 교착하지 않는다.
 - `adapter/out/persistence` — `ledger_balances`를 `PESSIMISTIC_WRITE`로 읽는다. 유일 제약 위반(같은 이벤트·같은 회원 계정의 동시 기록)과 잠금 대기 실패는 `LedgerConcurrentModificationException`(409)으로 바꾼다. `SystemAccountInitializer`가 기동할 때 시스템 계정과 잔액 행을 없는 것만 채운다.
+- `application/LedgerPeriodService` — 월 마감과 기간 시산표. 아래 "회계 기간"을 본다.
+
+#### 회계 기간 (월 마감)
+
+- **기간** — 한국 시간(Asia/Seoul) 기준 한 달, [1일 00:00, 다음 달 1일 00:00). 거래는 `effective_at`이 속한 달에 들어간다. `accounting_periods`에는 **마감한 기간만** 남는다. 가장 늦게 끝나는 마감 기간의 끝이 마감선(closedThrough)이다.
+- **마감** — 끝난 기간만, 오래된 것부터 차례로 마감한다. 마감선과 이 기간 사이에 거래가 있으면 그 달부터 마감해야 한다. 거래가 없는 달은 건너뛸 수 있다. 마감하면 직전 마감 기간의 기말 잔액을 기초 잔액으로, 이 기간 분개를 `ledger_entries`에서 집계해 계정별 `period_balances`를 저장한다. 기초 잔액도 분개도 없는 계정은 행을 만들지 않는다(행이 없으면 0). `ledger_balances`를 복사하지 않으므로, 결산 정리 분개를 다음 달에 그 달 날짜로 넣어도 맞는 기간에 들어간다.
+- **마감된 기간 기록 거부** — `LedgerService.post`는 `effective_at`이 마감선 이전이면 `LedgerPeriodClosedException`(409)을 던진다. 같은 (eventType, eventId) 재요청은 그보다 먼저 기존 거래를 돌려준다.
+- **마감과 기록이 겹칠 때** — 모든 분개 규칙은 시스템 계정을 하나 이상 쓴다(`LedgerEventTypeTest`가 확인). 마감은 먼저 **시스템 계정 잔액 16행을 account id 오름차순으로 쓰기 잠금**하고, 기록은 잔액을 잠근 **뒤에** 마감선을 확인한다. 그래서 기록이 먼저 잠갔으면 마감이 그 커밋을 기다렸다가 집계에 넣고, 마감이 먼저 잠갔으면 기록이 마감 커밋 뒤 마감선을 보고 거부된다. 잠그는 순서가 전기와 같아 교착하지 않는다. 대신 마감하는 동안 모든 기록이 잠깐 멈춘다.
+- **마감 분개** — 마감은 잔액을 잠근 뒤, 기간 잔액을 저장하기 전에 `CLOSING_ENTRY`를 `LedgerService.post`로 기록한다. 마감 직전 수익·비용 계정 잔액을 반대쪽에 같은 금액으로 기록해 0으로 만들고(음수 잔액이면 같은 쪽), 차액(당기순이익)을 이익잉여금(3100)에 넘긴다(순이익이면 대변, 순손실이면 차변). effectiveAt은 기간 끝 1µs 전이라 그 기간에 들어가고, eventId는 `period:2026-11:1`처럼 차수를 붙인다(마감 취소 뒤 다시 마감하면 `:2`). 손익 잔액이 모두 0이면 기록하지 않는다. 진짜 거래라 `ledger_balances`도 함께 바뀌므로, 지금 잔액 시산표(`/trial-balance`)에서도 마감한 기간의 손익은 3100에 들어가 있다.
+- **마감 취소** — 가장 최근에 마감한 기간만, 시스템 계정 잔액을 모두 잠근 뒤 취소한다(뒤 기간의 기초 잔액이 앞 기간의 기말 잔액이라 앞 기간은 먼저 취소할 수 없다). `period_balances`와 `accounting_periods` 행을 지워 마감선을 직전 마감 기간으로 되돌린 다음, 그 기간의 마감 분개를 같은 시각으로 역분개해 손익 계정 잔액을 되살린다. 원장은 지우지 않으므로 마감·취소 이력은 `referenceId=period:2026-11` 거래로 남는다.
+- **역분개** — `REVERSAL` 거래는 원 거래의 분개를 차변·대변만 바꿔 같은 금액으로 기록한다. eventId는 원 거래 id라 (REVERSAL, 원 거래 id) 유일 제약으로 한 거래는 한 번만 역분개되고, referenceId는 원 거래와 같다. `ledger_transactions.reversal_of`에 원 거래 id를 남긴다. 기간 집계와 수정 전 시산표에서는 원 거래 종류로 센다(결산 정리 분개의 역분개는 정리 분개 몫, 마감 분개의 역분개는 마감 분개 몫). API는 `isManual` 이벤트(충전, 결산 정리 분개)의 거래만 받는다. 주문 거래는 주문 상태와 함께 움직여야 해서 주문 상태 변경으로, 마감 분개는 마감 취소로 되돌린다.
+- **PG 정산 입금** — 결제완료 때 쌓인 결제수단 채권(1111/1120/1130)은 `*_SETTLEMENT_RECEIVED`로 줄인다(보통예금 amount - fee, 지급수수료 fee / 채권 amount). 결제완료 시점에 +2일 날짜로 미리 기록하지 않고, 실제 입금(PG 정산 내역) 때 기록한다. 정산일·금액·수수료는 휴일, 정산 전 취소, 보류에 따라 달라지고, 미리 넣으면 아직 없는 돈이 보통예금에 잡히기 때문이다. 월말 결제분 PG 수수료는 11월 결산 때 `ACCRUED_EXPENSE` + `autoReverse`로 미리 비용 처리하면, 12월 정산 입금의 수수료와 상쇄돼 11월 비용으로 남는다. 채권이 0 아래로 내려가는 것(정산이 결제보다 많음)은 막지 않는다.
+- **자동 역분개** — 결산 정리 분개 요청에 `autoReverse`를 주면 `PostLedgerTransactionUseCaseImpl`이 같은 트랜잭션에서 다음 달 1일 00:00(한국 시간)자 역분개를 기록한다. 새로 기록했을 때만 역분개하므로 재요청이 역분개를 더 만들지 않는다. 역분개는 미래 날짜지만 지금 기록하므로 `ledger_balances`(지금 잔액)에서는 바로 상쇄되고, 기간 시산표에서는 다음 달 거래로 들어간다. 어느 정리 분개에 쓸지는 부르는 쪽이 정한다(대손충당금처럼 남아야 하는 것에는 쓰지 않는다).
+- **손익 계정** — 마감 분개로 기말 잔액이 0이 되므로 다음 기간 기초 잔액도 0이다. 다른 계정은 직전 기말 잔액이 기초 잔액이다. 기간 시산표의 `preClosingBalance`(마감 분개 전, 수정 후)가 그 기간 손익이고, `netIncome`은 수익 합 - 비용 합이다. 마감 전인 기간은 마감 분개가 없으니 `preClosingBalance` = `closingBalance`다.
+- **기간 시산표** — 마감된 기간은 저장된 값을, 마감 전 기간은 "직전 마감 잔액 + 그 뒤 분개"로 계산한다. 수정 전 기말 잔액은 **그 기간의** 결산 정리 분개만 뺀다.
 
 ### common/ — 공통 기반
 
@@ -470,9 +505,11 @@ create table ledger_transactions (                  -- 원장 거래 (INSERT 전
     effective_at timestamp(6) with time zone not null,
     recorded_at timestamp(6) with time zone not null,
     memo varchar(200),
+    reversal_of bigint,                             -- 역분개(REVERSAL)면 원 거래 id
     primary key (transaction_id),
     constraint uk_ledger_transactions_event unique (event_type, event_id)   -- 멱등
 )
+create index idx_ledger_transactions_effective on ledger_transactions (effective_at)   -- 기간 집계·마감선 확인
 
 create table ledger_entries (                       -- 분개 (INSERT 전용)
     entry_id bigint generated by default as identity,
@@ -490,6 +527,27 @@ create table ledger_balances (                      -- 계정별 잔액 (전기 
     updated_at timestamp(6) with time zone not null,
     primary key (account_id)
 )
+
+create table accounting_periods (                   -- 마감한 회계 기간 (한국 시간 기준 한 달). 마감 취소 때 지운다
+    period_id bigint generated by default as identity,
+    period_code varchar(7) not null,                -- 2026-11
+    start_at timestamp(6) with time zone not null,  -- 포함
+    end_at timestamp(6) with time zone not null,    -- 미포함. max(end_at) 이 마감선
+    closed_at timestamp(6) with time zone not null,
+    primary key (period_id),
+    constraint uk_accounting_periods_code unique (period_code),
+    constraint uk_accounting_periods_start unique (start_at)
+)
+
+create table period_balances (                      -- 기간별 계정 잔액 (마감 때 INSERT, 빈 계정은 행 없음)
+    period_id bigint not null, account_id bigint not null,
+    opening_balance bigint not null,                -- 직전 기간 기말 잔액
+    period_debit bigint not null, period_credit bigint not null,        -- 결산 정리 분개 포함
+    adjusting_debit bigint not null, adjusting_credit bigint not null,  -- 그중 결산 정리 분개 몫
+    closing_debit bigint default 0 not null, closing_credit bigint default 0 not null,  -- 그중 마감 분개 몫
+    closing_balance bigint not null,                -- 기말 잔액 (마감 분개 후)
+    primary key (period_id, account_id)
+)
 ```
 
 ledger-api의 Flyway 마이그레이션(V1~V7)은 옮기지 않았다. 스키마는 `ddl-auto`가, 시스템 계정 기준 데이터는 `SystemAccountInitializer`가 만든다. 기존 회원은 계정이 없다가 처음 쓸 때(충전, 예치금 주문, 판매 대금 적립) 만들어진다.
@@ -498,11 +556,22 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 `http://localhost:8080/h2-console`에서 `jdbc:h2:file:./data/ledger`로 접속해 데이터를 직접 볼 수 있다.
 
+### 데모 데이터
+
+`POST /api/v1/admin/demo-data`가 지난달 1일 00:00(한국 시간)부터 지금까지의 데이터를 만들고, `DELETE`가 전체를 초기화한다. `app.demo-data.enabled: true`일 때만 컨트롤러가 등록된다(개발·테스트 기본값 true).
+
+- **구조** — `DemoDataUseCaseImpl`(usecase/demo/impl)이 경계다. 생성은 `DemoDataScenario`(usecase/demo/scenario)가 회원가입·주문·원장 기록 유스케이스를 차례로 호출한다. 저장소에 직접 넣지 않으므로 주문 규칙, 이력, 분개가 실제 API와 같다.
+- **시각** — 사건마다 `OverridableClock.at(사건 시각)` 안에서 실행해 주문 시각, 주문 이력, 원장 `effective_at`·`recorded_at`이 그 과거 시각으로 남는다. 바뀐 시각은 생성 중인 스레드에만 보이므로 그동안 들어온 API 요청은 실제 시각을 쓴다. 사건은 시각 순으로 실행되고, 지금보다 뒤의 사건은 만들지 않는다(최근 주문은 결제·배송 중간에 멈춰 있다).
+- **트랜잭션** — 생성은 `NOT_SUPPORTED`로 묶지 않아, 사건마다 해당 유스케이스가 트랜잭션을 연다(실제 API 호출과 같은 단위). 삭제는 한 트랜잭션에서 주문 → 회원 → 원장 순으로 지운다. 원장은 `LedgerPeriodService.deleteAll`이 마감처럼 시스템 계정 잔액을 먼저 잠근 뒤 마감 기간, 거래·분개, 회원 예치금 계정과 잔액을 지우고 시스템 계정 잔액을 0으로 만든다. 시스템 계정은 남는다.
+- **충돌 방지** — 회원·주문·원장 거래·마감 기간 중 하나라도 있으면 생성은 `409`다(다른 데이터와 섞이지 않게). 생성과 삭제는 한 인스턴스 안에서 한 번에 하나만 돌고, 겹치면 `409`다.
+- **만드는 것** — 회원 10명(구매자 6, 판매자 4), 예치금 충전과 추가 충전, 중복 충전과 역분개, 하루 1~3건의 주문(카드·계좌이체·휴대폰 × 예치금 미사용·일부·전액, 미결제, 결제 전·후 취소, 준비 중 취소, 배송, 구매확정, 반품), 결제일 +2일 10:00 PG 정산 입금(수수료율 카드 2.2%, 계좌이체 1.0%, 휴대폰 3.5%; 정산 전 카드·휴대폰 취소분은 빼고, 정산 후 취소분은 취소한 날 정산에서 뺀다), 지난달 말 미정산 결제분 PG 수수료의 미지급비용 계상(`autoReverse`).
+- **하지 않는 것** — 기간 마감. 지난달은 바로 마감해 볼 수 있고, 이번 달은 이어서 기록할 수 있다.
+
 ---
 
 ## 10. 테스트 전략
 
-계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 157건.**
+계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 215건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
@@ -511,8 +580,10 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `order/domain/OrderTest` | 12 | 없음 (순수 자바) | 금액 불변식, 상태 변경 주체 |
 | `order/domain/OrderStatusTest` | 21 | 없음 (순수 자바) | 전이표, 이름 해석 |
 | `order/domain/FeePolicyTest` | 9 | 없음 (순수 자바) | 10% 버림, 넘침 |
-| `ledger/domain/LedgerEventTypeTest` | 21 | 없음 (순수 자바) | 13종 분개 균형, 이벤트별 입력·계정, 전기 순서 |
+| `ledger/domain/LedgerEventTypeTest` | 48 | 없음 (순수 자바) | 분개 균형, 이벤트별 입력·계정, 전기 순서, 모든 이벤트가 시스템 계정을 씀, PG 정산 입금, 마감 분개(순이익·순손실·음수 잔액·입력 검사), 역분개 생성 |
 | `ledger/domain/LedgerBalanceTest` | 5 | 없음 (순수 자바) | 정상 잔액 방향, 회원 예치금 음수 금지 |
+| `ledger/domain/AccountingPeriodTest` | 9 | 없음 (순수 자바) | 한국 시간 기준 기간 경계, 마감 가능 시점, 기간 형식 |
+| `ledger/domain/PeriodBalanceTest` | 8 | 없음 (순수 자바) | 기초 + 기간 분개 = 기말, 수정 전·마감 전 잔액, 빈 계정, 역분개를 원 거래 종류로 셈 |
 | `usecase/member/MemberUseCaseTest` | 2 | 없음 (Mockito) | 회원·예치금 계정 함께 생성, AppResponse 변환 |
 | `usecase/order/OrderUseCaseTest` | 4 | 없음 (Mockito) | 판매자 확인·예치금 예약·원장 기록 조율, 이름 해석 |
 | `member/application/MemberServiceTest` | 4 | 없음 (포트 가짜 구현) | 가입·중복·조회·페이징 |
@@ -523,7 +594,11 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `controller/order/OrderControllerTest` | 17 | 스프링 + H2 | 전 구간 통합 (201/400/403/404/409, 예치금 부족 롤백, dashboard 응답 모양) |
 | `controller/order/OrderLedgerIntegrationTest` | 5 | 스프링 + H2 | 주문 흐름별 원장 이벤트와 잔액 (구매확정, 결제 전·후 취소) |
 | `controller/ledger/LedgerControllerTest` | 6 | 스프링 + H2 | 충전, 멱등, 거절되는 이벤트, 시산표 수정 전·후, 계정별 원장 |
+| `controller/ledger/LedgerPeriodTest` | 4 | 스프링 + H2 | 월 마감 흐름(기간 잔액, 마감 분개와 순이익 이월, 마감 기간 기록 거부, 차례로 마감, 빈 달 건너뛰기), 마감 취소와 다시 마감, 기록과 마감의 동시 실행 |
+| `controller/ledger/LedgerReversalTest` | 5 | 스프링 + H2 | 역분개(차변·대변 바꿈, 한 번만, 수정 전 시산표), 자동 역분개(다음 달 1일자, 재요청), PG 정산 입금과 그 역분개, 예치금 부족 409, 되돌릴 수 없는 거래 400, 없는 거래 404 |
 | `usecase/ledger/LedgerConcurrencyTest` | 1 | 스프링 + H2 | 같은 예치금으로 동시 주문해도 잔액보다 많이 빠지지 않음 |
+| `controller/demo/DemoDataControllerTest` | 2 | 스프링 + H2 | 데모 데이터 생성(결제수단·상태·이벤트 종류, 지난달 마감 가능, 데이터가 있으면 409), 전체 초기화 뒤 빈 상태와 다시 생성 |
+| `common/time/OverridableClockTest` | 3 | 없음 (순수 자바) | at 안에서만 시각이 바뀜, 다른 스레드는 실제 시각, 예외 뒤 복구 |
 | `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
 | `LedgerApiApplicationTests` | 1 | 스프링 | 컨텍스트 로딩 |
 
@@ -580,6 +655,10 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 → 얻은 것: H2와 JPA만으로 같은 보장을 하고, 예치금 부족 판단이 도메인(`LedgerBalance.post`)에 있다.
 → 내준 것: 같은 계정(특히 주문결제보관금 2100)을 쓰는 기록이 직렬화된다. H2 잠금 대기가 길어지면 409가 난다.
 
+**기간 잔액은 분개를 `effective_at`으로 집계해 만든다.** (`ledger_balances` 스냅샷을 복사하지 않는다)
+→ 얻은 것: 다음 달에 지난달 날짜로 넣은 결산 정리 분개가 맞는 기간에 들어가고, 계정 사이에 시점이 섞이지 않는다.
+→ 내준 것: 마감 때 그 기간 분개 전체를 한 번 훑는다. 마감 중에는 시스템 계정 잔액을 잠가 모든 기록이 잠깐 멈춘다.
+
 **`size` 범위 초과를 잘라내지 않고 400으로 돌려준다.** (member-api는 잘라냈다)
 → 얻은 것: 호출자가 요청한 것과 다른 결과를 조용히 받지 않는다. 템플릿 전체 규칙과 일관된다.
 → 내준 것: member-api의 동작에 기대던 클라이언트는 `size`를 100 이하로 보내야 한다.
@@ -590,6 +669,9 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 - 인증/인가 (요구사항상 제외)
 - DB 마이그레이션 도구 (`ddl-auto: update`에 의존 중)
+- 비용 지급·미수수익 입금 이벤트 — PG 수수료는 정산 입금에 포함되지만, 그 밖의 비용 지급과 미수수익 입금을 기록할 이벤트는 아직 없다
+- PG 정산 대사 — 정산 입금을 어느 결제(주문)들의 정산인지와 연결하지 않는다. 채권 잔액과 PG 정산 내역은 따로 맞춰 봐야 한다
+- 기존 `GET /ledger/trial-balance?adjusted=false`는 기간과 상관없이 모든 결산 정리 분개를 뺀다. 기간별로는 `GET /ledger/periods/{period}/trial-balance`를 쓴다
 - 예치금 출금(회원 예치금 → 은행 계좌)과 충전 취소 — ledger-api에도 없었다. 지금은 예치금이 쌓이기만 한다
 - 원장 조회 중 dashboard가 쓰지 않는 것 — 거래 단건(`GET /ledger/transactions/{id}`), 전체 계정 목록(`GET /ledger/accounts`)
 - 원장 메트릭 — ledger-api의 기록 수·금액·중복 수 카운터

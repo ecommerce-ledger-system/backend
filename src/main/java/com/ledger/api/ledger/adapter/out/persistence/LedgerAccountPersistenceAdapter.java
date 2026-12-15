@@ -1,5 +1,6 @@
 package com.ledger.api.ledger.adapter.out.persistence;
 
+import java.time.Instant;
 import com.ledger.api.ledger.application.port.out.LedgerAccountRepositoryPort;
 import com.ledger.api.ledger.domain.AccountBalance;
 import com.ledger.api.ledger.domain.LedgerAccount;
@@ -93,5 +94,12 @@ public class LedgerAccountPersistenceAdapter implements LedgerAccountRepositoryP
                 .orElseThrow(() -> new SystemAccountMissingException("잔액 account_id=" + balance.getAccountId()));
         entity.update(balance.getDebitTotal(), balance.getCreditTotal(), balance.getBalance(), balance.getVersion(),
                 balance.getUpdatedAt());
+    }
+
+    @Override
+    public void deleteMemberAccountsAndResetBalances(Instant now) {
+        balances.deleteByOwnerType(LedgerAccount.OWNER_MEMBER);
+        accounts.deleteByOwnerType(LedgerAccount.OWNER_MEMBER);
+        balances.resetAll(now);
     }
 }

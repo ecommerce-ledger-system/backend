@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.Instant;
 import java.util.Optional;
 
 /** Spring Data JPA 저장소. 어댑터 내부 구현 상세이므로 패키지 밖으로 노출하지 않는다. */
@@ -26,4 +27,9 @@ interface LedgerTransactionJpaRepository extends JpaRepository<LedgerTransaction
     Page<LedgerTransactionJpaEntity> search(@Param("referenceId") String referenceId,
                                             @Param("eventType") LedgerEventType eventType,
                                             Pageable pageable);
+
+    Optional<LedgerTransactionJpaEntity> findFirstByEffectiveAtGreaterThanEqualAndEffectiveAtLessThanOrderByEffectiveAtAsc(
+            Instant from, Instant to);
+
+    Optional<LedgerTransactionJpaEntity> findFirstByEffectiveAtLessThanOrderByEffectiveAtAsc(Instant to);
 }

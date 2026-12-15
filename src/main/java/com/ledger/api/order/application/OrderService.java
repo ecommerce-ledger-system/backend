@@ -77,4 +77,11 @@ public class OrderService {
     public PageResult<OrderHistory> findAllHistories(PageQuery pageQuery) {
         return historyRepository.findAll(pageQuery);
     }
+
+    /** 모든 주문과 변경 이력을 지운다. 데모 데이터 초기화에만 쓴다. */
+    public void deleteAll() {
+        historyRepository.deleteAll();
+        orderRepository.deleteAll();
+        log.info("all orders deleted");
+    }
 }
