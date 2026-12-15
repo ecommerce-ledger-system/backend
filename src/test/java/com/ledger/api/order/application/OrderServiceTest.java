@@ -107,6 +107,11 @@ class OrderServiceTest {
     // ------------------------------------------------------------------
 
     static class FakeOrderRepository implements OrderRepositoryPort {
+
+        @Override
+        public void deleteAll() {
+            store.clear();
+        }
         private final Map<Long, Order> store = new LinkedHashMap<>();
         private final AtomicLong sequence = new AtomicLong();
 
@@ -136,6 +141,11 @@ class OrderServiceTest {
     }
 
     static class FakeHistoryRepository implements OrderHistoryRepositoryPort {
+
+        @Override
+        public void deleteAll() {
+            store.clear();
+        }
         private final List<OrderHistory> store = new ArrayList<>();
 
         @Override

@@ -43,4 +43,9 @@ public class OrderHistoryPersistenceAdapter implements OrderHistoryRepositoryPor
                 page.getTotalElements()
         );
     }
+
+    @Override
+    public void deleteAll() {
+        jpaRepository.deleteAllInBatch();
+    }
 }

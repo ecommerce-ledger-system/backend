@@ -66,4 +66,9 @@ public class OrderPersistenceAdapter implements OrderRepositoryPort {
                 page.getTotalElements()
         );
     }
+
+    @Override
+    public void deleteAll() {
+        jpaRepository.deleteAllInBatch();
+    }
 }

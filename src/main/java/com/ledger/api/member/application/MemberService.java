@@ -61,4 +61,10 @@ public class MemberService {
         return repository.findById(id)
                 .orElseThrow(() -> new MemberNotFoundException(id));
     }
+
+    /** 모든 회원을 지운다. 데모 데이터 초기화에만 쓴다. */
+    public void deleteAll() {
+        repository.deleteAll();
+        log.info("all members deleted");
+    }
 }

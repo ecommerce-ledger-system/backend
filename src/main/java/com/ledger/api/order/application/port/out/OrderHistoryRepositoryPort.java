@@ -14,4 +14,7 @@ public interface OrderHistoryRepositoryPort {
 
     /** 전체 이력을 최신 순(id 내림차순)으로 조회한다. */
     PageResult<OrderHistory> findAll(PageQuery pageQuery);
+
+    /** 모든 주문 변경 이력을 지운다. 데모 데이터 초기화에만 쓴다. */
+    void deleteAll();
 }

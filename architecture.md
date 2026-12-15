@@ -65,6 +65,9 @@ com.ledger.api
 │   │   ├── OrderController.java           주문 생성·상태 변경 (X-Member-Id 헤더)
 │   │   ├── AdminOrderController.java      전체 주문·전체 이력 조회
 │   │   └── dto/                           CreateOrder~, ChangeOrderStatus~, OrderStatus~, Order~, OrderHistory~
+│   ├── demo/
+│   │   ├── DemoDataController.java        데모 데이터 생성·전체 초기화 (app.demo-data.enabled 일 때만)
+│   │   └── dto/                           DemoDataWebResponse
 │   └── ledger/
 │       ├── LedgerController.java          거래 목록·기록, 시산표, 계정, 계정별 원장, 기간 목록·시산표·마감
 │       └── dto/                           PostLedgerTransaction~, LedgerTransaction~, LedgerEntry~, LedgerAccount~, AccountEntry~,
@@ -83,6 +86,11 @@ com.ledger.api
 │   │   ├── dto/                           CreateOrderAppRequest, ChangeOrderStatusAppRequest,
 │   │   │                                  OrderAppResponse, OrderHistoryAppResponse
 │   │   ├── ledger/OrderLedgerPostings.java 주문 이벤트 → 원장 기록 요청 (어느 상태에 어떤 분개)
+│   │   └── impl/
+│   ├── demo/
+│   │   ├── DemoDataUseCase.java           데모 데이터 생성 / 전체 초기화
+│   │   ├── dto/                           DemoDataAppResponse
+│   │   ├── scenario/DemoDataScenario.java 지난달 1일 ~ 지금의 사건을 시각 순으로 다른 유스케이스에 실행
 │   │   └── impl/
 │   └── ledger/
 │       ├── PostLedgerTransactionUseCase.java  예치금 충전·결산 정리 분개 (충전은 회원 확인)
@@ -143,16 +151,19 @@ com.ledger.api
 │   │   ├── BusinessException.java         모든 업무 예외의 최상위 (abstract)
 │   │   ├── ErrorCode.java                 NOT_FOUND / INVALID_INPUT / FORBIDDEN / CONFLICT / INTERNAL_ERROR
 │   │   ├── NotFoundException.java
-│   │   └── InvalidInputException.java
+│   │   ├── InvalidInputException.java
+│   │   └── ConflictException.java         지금 상태에서 처리할 수 없음 (409)
 │   ├── page/
 │   │   ├── PageQuery.java                 페이지 요청 (프레임워크 중립)
 │   │   └── PageResult.java                페이지 결과 (프레임워크 중립)
+│   ├── time/
+│   │   └── OverridableClock.java          평소엔 실제 시각, at() 안에서만 그 스레드의 시각을 바꾸는 Clock
 │   └── web/
 │       ├── GlobalExceptionHandler.java    예외 → HTTP 번역이 일어나는 유일한 지점
 │       └── ErrorResponse.java
 │
 └── config/
-    ├── AppConfig.java                     Clock 빈 (테스트에서 시각 고정용)
+    ├── AppConfig.java                     Clock 빈 (OverridableClock)
     └── OpenApiConfig.java                 OpenAPI 문서 메타데이터
 ```
 
@@ -545,11 +556,22 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 `http://localhost:8080/h2-console`에서 `jdbc:h2:file:./data/ledger`로 접속해 데이터를 직접 볼 수 있다.
 
+### 데모 데이터
+
+`POST /api/v1/admin/demo-data`가 지난달 1일 00:00(한국 시간)부터 지금까지의 데이터를 만들고, `DELETE`가 전체를 초기화한다. `app.demo-data.enabled: true`일 때만 컨트롤러가 등록된다(개발·테스트 기본값 true).
+
+- **구조** — `DemoDataUseCaseImpl`(usecase/demo/impl)이 경계다. 생성은 `DemoDataScenario`(usecase/demo/scenario)가 회원가입·주문·원장 기록 유스케이스를 차례로 호출한다. 저장소에 직접 넣지 않으므로 주문 규칙, 이력, 분개가 실제 API와 같다.
+- **시각** — 사건마다 `OverridableClock.at(사건 시각)` 안에서 실행해 주문 시각, 주문 이력, 원장 `effective_at`·`recorded_at`이 그 과거 시각으로 남는다. 바뀐 시각은 생성 중인 스레드에만 보이므로 그동안 들어온 API 요청은 실제 시각을 쓴다. 사건은 시각 순으로 실행되고, 지금보다 뒤의 사건은 만들지 않는다(최근 주문은 결제·배송 중간에 멈춰 있다).
+- **트랜잭션** — 생성은 `NOT_SUPPORTED`로 묶지 않아, 사건마다 해당 유스케이스가 트랜잭션을 연다(실제 API 호출과 같은 단위). 삭제는 한 트랜잭션에서 주문 → 회원 → 원장 순으로 지운다. 원장은 `LedgerPeriodService.deleteAll`이 마감처럼 시스템 계정 잔액을 먼저 잠근 뒤 마감 기간, 거래·분개, 회원 예치금 계정과 잔액을 지우고 시스템 계정 잔액을 0으로 만든다. 시스템 계정은 남는다.
+- **충돌 방지** — 회원·주문·원장 거래·마감 기간 중 하나라도 있으면 생성은 `409`다(다른 데이터와 섞이지 않게). 생성과 삭제는 한 인스턴스 안에서 한 번에 하나만 돌고, 겹치면 `409`다.
+- **만드는 것** — 회원 10명(구매자 6, 판매자 4), 예치금 충전과 추가 충전, 중복 충전과 역분개, 하루 1~3건의 주문(카드·계좌이체·휴대폰 × 예치금 미사용·일부·전액, 미결제, 결제 전·후 취소, 준비 중 취소, 배송, 구매확정, 반품), 결제일 +2일 10:00 PG 정산 입금(수수료율 카드 2.2%, 계좌이체 1.0%, 휴대폰 3.5%; 정산 전 카드·휴대폰 취소분은 빼고, 정산 후 취소분은 취소한 날 정산에서 뺀다), 지난달 말 미정산 결제분 PG 수수료의 미지급비용 계상(`autoReverse`).
+- **하지 않는 것** — 기간 마감. 지난달은 바로 마감해 볼 수 있고, 이번 달은 이어서 기록할 수 있다.
+
 ---
 
 ## 10. 테스트 전략
 
-계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 210건.**
+계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 215건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
@@ -575,6 +597,8 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `controller/ledger/LedgerPeriodTest` | 4 | 스프링 + H2 | 월 마감 흐름(기간 잔액, 마감 분개와 순이익 이월, 마감 기간 기록 거부, 차례로 마감, 빈 달 건너뛰기), 마감 취소와 다시 마감, 기록과 마감의 동시 실행 |
 | `controller/ledger/LedgerReversalTest` | 5 | 스프링 + H2 | 역분개(차변·대변 바꿈, 한 번만, 수정 전 시산표), 자동 역분개(다음 달 1일자, 재요청), PG 정산 입금과 그 역분개, 예치금 부족 409, 되돌릴 수 없는 거래 400, 없는 거래 404 |
 | `usecase/ledger/LedgerConcurrencyTest` | 1 | 스프링 + H2 | 같은 예치금으로 동시 주문해도 잔액보다 많이 빠지지 않음 |
+| `controller/demo/DemoDataControllerTest` | 2 | 스프링 + H2 | 데모 데이터 생성(결제수단·상태·이벤트 종류, 지난달 마감 가능, 데이터가 있으면 409), 전체 초기화 뒤 빈 상태와 다시 생성 |
+| `common/time/OverridableClockTest` | 3 | 없음 (순수 자바) | at 안에서만 시각이 바뀜, 다른 스레드는 실제 시각, 예외 뒤 복구 |
 | `common/web/GlobalExceptionHandlerTest` | 5 | 스프링 + H2 | 에러 응답 형식 |
 | `LedgerApiApplicationTests` | 1 | 스프링 | 컨텍스트 로딩 |
 

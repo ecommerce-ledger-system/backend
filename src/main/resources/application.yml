@@ -38,6 +38,13 @@ springdoc:
     tags-sorter: alpha
     display-request-duration: true
 
+# 데모 데이터 API (POST·DELETE /api/v1/admin/demo-data). 인증이 없으므로 운영에서는 false 로 둔다.
+# random-seed 가 같으면 같은 시각에 만들었을 때 같은 데이터가 나온다.
+app:
+  demo-data:
+    enabled: true
+    random-seed: 20261101
+
 logging:
   level:
     root: INFO

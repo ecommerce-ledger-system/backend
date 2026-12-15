@@ -51,4 +51,7 @@ public interface LedgerTransactionRepositoryPort {
      * @param from 포함. null 이면 처음부터
      */
     Optional<Instant> findEarliestEffectiveAt(Instant from, Instant to);
+
+    /** 모든 거래와 분개를 지운다. 데모 데이터 초기화에만 쓴다. */
+    void deleteAll();
 }

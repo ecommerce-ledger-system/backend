@@ -80,4 +80,10 @@ public class AccountingPeriodPersistenceAdapter implements AccountingPeriodRepos
     private static AccountingPeriod toDomain(AccountingPeriodJpaEntity e) {
         return AccountingPeriod.reconstitute(e.getId(), YearMonth.parse(e.getCode()), e.getClosedAt());
     }
+
+    @Override
+    public void deleteAll() {
+        balances.deleteAllInBatch();
+        periods.deleteAllInBatch();
+    }
 }

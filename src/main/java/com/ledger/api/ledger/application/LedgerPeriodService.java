@@ -259,4 +259,16 @@ public class LedgerPeriodService {
                 .map(b -> new PeriodTrialBalance.Line(accounts.get(b.accountId()), b))
                 .toList());
     }
+
+    /**
+     * 원장을 처음 상태로 되돌린다: 마감 기간, 거래·분개, 회원 예치금 계정을 지우고 시스템 계정 잔액을 0 으로 만든다.
+     * 시스템 계정은 남긴다. 마감처럼 시스템 계정 잔액을 먼저 잠가 진행 중인 기록과 겹치지 않게 한다. 데모 데이터 초기화에만 쓴다.
+     */
+    public void deleteAll() {
+        lockSystemBalances();
+        periodRepository.deleteAll();
+        transactionRepository.deleteAll();
+        accountRepository.deleteMemberAccountsAndResetBalances(Instant.now(clock));
+        log.info("ledger reset: periods, transactions and member accounts deleted, system balances set to 0");
+    }
 }

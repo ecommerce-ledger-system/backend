@@ -85,6 +85,11 @@ class MemberServiceTest {
     /** 포트의 인메모리 구현. */
     private static final class FakeMemberRepository implements MemberRepositoryPort {
 
+        @Override
+        public void deleteAll() {
+            store.clear();
+        }
+
         private final Map<Long, Member> store = new LinkedHashMap<>();
         private final AtomicLong sequence = new AtomicLong();
 

@@ -120,4 +120,10 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
                 : transactions.findFirstByEffectiveAtGreaterThanEqualAndEffectiveAtLessThanOrderByEffectiveAtAsc(from, to))
                 .map(LedgerTransactionJpaEntity::getEffectiveAt);
     }
+
+    @Override
+    public void deleteAll() {
+        entries.deleteAllInBatch();
+        transactions.deleteAllInBatch();
+    }
 }

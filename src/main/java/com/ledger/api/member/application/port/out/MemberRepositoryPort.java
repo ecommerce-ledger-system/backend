@@ -29,4 +29,7 @@ public interface MemberRepositoryPort {
     boolean existsByEmail(String email);
 
     boolean existsById(Long id);
+
+    /** 모든 회원을 지운다. 데모 데이터 초기화에만 쓴다. */
+    void deleteAll();
 }

@@ -36,4 +36,7 @@ public interface AccountingPeriodRepositoryPort {
 
     /** 마감 취소: 기간과 그 기간 잔액을 지운다. 지운 뒤에는 마감선이 직전 마감 기간의 끝으로 돌아간다. */
     void deleteClosed(AccountingPeriod period);
+
+    /** 마감한 기간과 기간별 잔액을 모두 지운다. 데모 데이터 초기화에만 쓴다. */
+    void deleteAll();
 }
