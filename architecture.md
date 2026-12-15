@@ -571,7 +571,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 
 ## 10. 테스트 전략
 
-계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 219건.**
+계층이 분리된 만큼 테스트도 필요한 만큼만 띄운다. **총 220건.**
 
 | 테스트 | 건수 | 띄우는 것 | 보는 것 |
 |---|---|---|---|
@@ -581,6 +581,7 @@ order-api에 있던 CHECK 제약(금액 양수, 구매자≠판매자, 예치금
 | `order/domain/OrderStatusTest` | 21 | 없음 (순수 자바) | 전이표, 이름 해석 |
 | `order/domain/FeePolicyTest` | 9 | 없음 (순수 자바) | 10% 버림, 넘침 |
 | `ledger/domain/LedgerEventTypeTest` | 53 | 없음 (순수 자바) | 분개 균형, 이벤트별 입력·계정, 전기 순서, 모든 이벤트가 시스템 계정을 씀, PG 정산 입금·회수, 마감 분개(순이익·순손실·음수 잔액·입력 검사), 역분개 생성 |
+| `ledger/adapter/out/persistence/LedgerSchemaTest` | 1 | 스프링 + H2 | `event_type` 이 varchar 인지 (DB ENUM 이면 새 이벤트를 기존 DB 에 저장하지 못함) |
 | `ledger/domain/LedgerBalanceTest` | 4 | 없음 (순수 자바) | 정상 잔액 방향, 회원 예치금 음수 금지 |
 | `ledger/domain/AccountingPeriodTest` | 9 | 없음 (순수 자바) | 한국 시간 기준 기간 경계, 마감 가능 시점, 기간 형식 |
 | `ledger/domain/PeriodBalanceTest` | 8 | 없음 (순수 자바) | 기초 + 기간 분개 = 기말, 수정 전·마감 전 잔액, 빈 계정, 역분개를 원 거래 종류로 셈 |

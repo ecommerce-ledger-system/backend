@@ -11,6 +11,8 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Index;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import org.hibernate.annotations.JdbcTypeCode;
+import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 
@@ -30,7 +32,10 @@ public class LedgerTransactionJpaEntity {
     @Column(name = "transaction_id")
     private Long id;
 
+    // varchar 로 둔다. H2 에서 Hibernate 기본 매핑은 DB ENUM 타입이라, ddl-auto=update 로는 이벤트 종류를 추가해도
+    // 기존 DB 의 허용 값이 늘지 않아 새 이벤트를 저장하지 못한다.
     @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "event_type", nullable = false, updatable = false, length = 50)
     private LedgerEventType eventType;
 
