@@ -113,10 +113,9 @@ class LedgerControllerTest {
     }
 
     @Test
-    @DisplayName("결산 정리 분개는 수정 후 시산표에만 들어가고, 전체 차변 합 = 대변 합이다")
+    @DisplayName("결산 정리 분개는 지금 잔액 시산표에 들어가고, 전체 차변 합 = 대변 합이다")
     void adjustingAndTrialBalance() throws Exception {
-        Map<String, Long> adjustedBefore = api.balances(true);
-        Map<String, Long> unadjustedBefore = api.balances(false);
+        Map<String, Long> before = api.balances();
 
         api.postTransaction("""
                 {"eventType": "ADJUSTING_ENTRY", "eventId": "adjustment:%s", "referenceId": "adjustment:ACCRUED_EXPENSE",
@@ -128,9 +127,9 @@ class LedgerControllerTest {
                 .andExpect(jsonPath("$.entries[0].accountCode").value("5100"))
                 .andExpect(jsonPath("$.entries[1].accountCode").value("2200"));
 
-        assertThat(diff(adjustedBefore, api.balances(true), "5100")).isEqualTo(1_200);
-        assertThat(diff(adjustedBefore, api.balances(true), "2200")).isEqualTo(1_200);
-        assertThat(diff(unadjustedBefore, api.balances(false), "5100")).isZero();
+        Map<String, Long> after = api.balances();
+        assertThat(diff(before, after, "5100")).isEqualTo(1_200);
+        assertThat(diff(before, after, "2200")).isEqualTo(1_200);
 
         String body = mockMvc.perform(get("/api/v1/ledger/trial-balance")).andReturn().getResponse().getContentAsString();
         List<Number> debits = JsonPath.read(body, "$[*].debitTotal");

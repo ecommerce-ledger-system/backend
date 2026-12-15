@@ -1,7 +1,6 @@
 package com.ledger.api.ledger.adapter.out.persistence;
 
 import com.ledger.api.ledger.domain.AccountEntryLine;
-import com.ledger.api.ledger.domain.LedgerEventType;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -26,14 +25,6 @@ interface LedgerEntryJpaRepository extends JpaRepository<LedgerEntryJpaEntity, L
             countQuery = "select count(e) from LedgerEntryJpaEntity e where e.accountId = :accountId")
     Page<AccountEntryLine> findLinesOfAccount(@Param("accountId") Long accountId, Pageable pageable);
 
-    /** 이 이벤트와 그 역분개의 분개: [account_id, direction, sum(amount)] */
-    @Query("""
-            select e.accountId, e.direction, sum(e.amount)
-            from LedgerEntryJpaEntity e join LedgerTransactionJpaEntity t on t.id = e.transactionId
-                 left join LedgerTransactionJpaEntity o on o.id = t.reversalOf
-            where t.eventType = :eventType or o.eventType = :eventType
-            group by e.accountId, e.direction""")
-    List<Object[]> sumByAccountAndDirection(@Param("eventType") LedgerEventType eventType);
 
     /** effectiveAt 이 [from, to) 인 거래의 분개: [account_id, direction, event_type, 역분개한 원 거래 event_type, sum(amount)] */
     @Query("""

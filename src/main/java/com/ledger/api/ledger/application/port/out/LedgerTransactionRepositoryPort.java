@@ -34,9 +34,6 @@ public interface LedgerTransactionRepositoryPort {
     /** 한 계정의 분개, 최신 순 */
     PageResult<AccountEntryLine> findEntriesOfAccount(long accountId, PageQuery pageQuery);
 
-    /** 이 이벤트로 기록된 분개와 그 역분개의 계정별 차변·대변 합 */
-    List<LedgerTransaction.BalanceDelta> sumByAccount(LedgerEventType eventType);
-
     /**
      * effectiveAt 이 [from, to) 인 거래의 분개를 계정별로 합친다. 결산 정리 분개·마감 분개 몫(그 역분개 포함)도 따로 센다.
      *

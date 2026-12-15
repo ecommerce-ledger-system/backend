@@ -73,10 +73,9 @@ class LedgerReversalTest {
     }
 
     @Test
-    @DisplayName("결산 정리 분개의 역분개는 수정 전 시산표에서도 정리 분개 몫으로 빠진다")
+    @DisplayName("결산 정리 분개를 역분개하면 잔액이 원래대로 돌아온다 (기간 시산표의 정리 분개 몫은 LedgerPeriodTest)")
     void reverseAdjusting() throws Exception {
-        Map<String, Long> adjustedBefore = api.balances(true);
-        Map<String, Long> unadjustedBefore = api.balances(false);
+        Map<String, Long> before = api.balances();
 
         long adjusting = id(api.postTransaction("""
                 {"eventType": "ADJUSTING_ENTRY", "eventId": "rev-adj:%s", "referenceId": "adjustment:ACCRUED_EXPENSE",
@@ -84,18 +83,16 @@ class LedgerReversalTest {
                 """.formatted(UUID.randomUUID())).andExpect(status().isCreated()));
         reverse(adjusting, "{}").andExpect(status().isCreated());
 
-        Map<String, Long> adjustedAfter = api.balances(true);
-        Map<String, Long> unadjustedAfter = api.balances(false);
+        Map<String, Long> after = api.balances();
         for (String code : List.of("5100", "2200")) {
-            assertThat(LedgerApiSupport.diff(adjustedBefore, adjustedAfter, code)).as(code).isZero();
-            assertThat(LedgerApiSupport.diff(unadjustedBefore, unadjustedAfter, code)).as(code).isZero();
+            assertThat(LedgerApiSupport.diff(before, after, code)).as(code).isZero();
         }
     }
 
     @Test
     @DisplayName("PG 정산 입금: 채권이 줄고 수수료를 뺀 만큼 보통예금, 수수료만큼 지급수수료가 는다. 역분개할 수 있다")
     void settlementReceived() throws Exception {
-        Map<String, Long> before = api.balances(true);
+        Map<String, Long> before = api.balances();
         String json = """
                 {"eventType": "CREDIT_CARD_SETTLEMENT_RECEIVED", "eventId": "settle:%s",
                  "referenceId": "settlement:CARD:2026-12-02", "effectiveAt": "2026-12-02T10:00:00+09:00",
@@ -104,13 +101,13 @@ class LedgerReversalTest {
         long settled = id(api.postTransaction(json).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.entries.length()").value(3)));
 
-        Map<String, Long> after = api.balances(true);
+        Map<String, Long> after = api.balances();
         assertThat(LedgerApiSupport.diff(before, after, "1100")).isEqualTo(29_400);
         assertThat(LedgerApiSupport.diff(before, after, "5100")).isEqualTo(600);
         assertThat(LedgerApiSupport.diff(before, after, "1111")).isEqualTo(-30_000);
 
         reverse(settled, "{}").andExpect(status().isCreated());
-        assertThat(LedgerApiSupport.diff(before, api.balances(true), "1111")).isZero();
+        assertThat(LedgerApiSupport.diff(before, api.balances(), "1111")).isZero();
 
         api.postTransaction("""
                 {"eventType": "MOBILE_SETTLEMENT_RECEIVED", "eventId": "settle:%s", "referenceId": "settlement:MOBILE",
@@ -130,7 +127,7 @@ class LedgerReversalTest {
                  "effectiveAt": "2026-12-31T23:00:00+09:00", "amount": 900, "adjustmentType": "ACCRUED_EXPENSE",
                  "autoReverse": true}
                 """.formatted(eventId, reference);
-        Map<String, Long> before = api.balances(true);
+        Map<String, Long> before = api.balances();
 
         long adjusting = id(api.postTransaction(json).andExpect(status().isCreated())
                 .andExpect(jsonPath("$.eventType").value("ADJUSTING_ENTRY")));
@@ -145,7 +142,7 @@ class LedgerReversalTest {
                 .andExpect(jsonPath("$.content[0].effectiveAt").value("2026-12-31T15:00:00Z"))
                 .andExpect(jsonPath("$.content[0].memo").value(containsString("자동 역분개")));
         // 지금 잔액(모든 기록 합)에서는 바로 상쇄된다. 기간별로는 12월에 비용, 1월에 비용 차감으로 나뉜다.
-        assertThat(LedgerApiSupport.diff(before, api.balances(true), "5100")).isZero();
+        assertThat(LedgerApiSupport.diff(before, api.balances(), "5100")).isZero();
 
         api.postTransaction("""
                 {"eventType": "DEPOSIT_CHARGED", "eventId": "auto-dep:%s", "referenceId": "member:%d",

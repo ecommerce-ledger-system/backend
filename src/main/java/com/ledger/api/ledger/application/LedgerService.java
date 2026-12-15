@@ -154,23 +154,11 @@ public class LedgerService {
     }
 
     /**
-     * 시산표: 모든 계정의 차변·대변 합계와 잔액. 시스템 계정 먼저, 코드 순.
-     *
-     * @param adjusted true 면 수정 후(지금 잔액), false 면 결산 정리 분개를 뺀 수정 전 잔액
+     * 시산표: 모든 계정의 지금 차변·대변 합계와 잔액. 시스템 계정 먼저, 코드 순.
+     * 수정 전·후 시산표는 기간 시산표({@link LedgerPeriodService})로 본다.
      */
-    public List<AccountBalance> trialBalance(boolean adjusted) {
-        List<AccountBalance> all = accountRepository.findAllAccountBalances();
-        if (!adjusted) {
-            Map<Long, LedgerTransaction.BalanceDelta> adjustments = transactionRepository
-                    .sumByAccount(LedgerEventType.ADJUSTING_ENTRY).stream()
-                    .collect(Collectors.toMap(LedgerTransaction.BalanceDelta::accountId, Function.identity()));
-            all = all.stream().map(a -> {
-                LedgerTransaction.BalanceDelta adj = adjustments.get(a.account().getId());
-                return adj == null ? a
-                        : new AccountBalance(a.account(), a.balance().without(a.account(), adj.debit(), adj.credit()));
-            }).toList();
-        }
-        return all.stream().sorted(AccountBalance.DISPLAY_ORDER).toList();
+    public List<AccountBalance> trialBalance() {
+        return accountRepository.findAllAccountBalances().stream().sorted(AccountBalance.DISPLAY_ORDER).toList();
     }
 
     public AccountBalance findMemberAccount(long memberId) {
