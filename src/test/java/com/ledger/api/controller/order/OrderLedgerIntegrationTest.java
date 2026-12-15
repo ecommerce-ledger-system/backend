@@ -68,7 +68,7 @@ class OrderLedgerIntegrationTest {
     }
 
     @Test
-    @DisplayName("카드+예치금 주문: 예약 → 결제완료 → 구매확정이면 판매자 예치금과 수수료 수익이 생기고 보관금은 비워진다")
+    @DisplayName("카드+예치금 주문: 예약 → 결제완료(바로 PG 정산 입금) → 구매확정이면 판매자 예치금과 수수료 수익이 생기고 보관금은 비워진다")
     void cardWithDepositToConfirmed() throws Exception {
         api.charge(buyer, 10_000);
         Map<String, Long> before = api.systemBalances();
@@ -79,7 +79,10 @@ class OrderLedgerIntegrationTest {
 
         change(buyer, no, "PAID").andExpect(status().isOk());
         Map<String, Long> paid = api.systemBalances();
-        assertThat(diff(before, paid, "1111")).isEqualTo(7_000);
+        // 결제완료 직후 PG 정산 입금: 카드 매출채권은 남지 않고, 수수료 2.2%(154원)를 뗀 금액이 보통예금에 들어온다
+        assertThat(diff(before, paid, "1111")).isZero();
+        assertThat(diff(before, paid, "1100")).isEqualTo(6_846);
+        assertThat(diff(before, paid, "5100")).isEqualTo(154);
         assertThat(diff(before, paid, "2110")).isZero();
         assertThat(diff(before, paid, "2100")).isEqualTo(10_000);
 
@@ -94,7 +97,7 @@ class OrderLedgerIntegrationTest {
         assertThat(api.memberBalance(seller)).isEqualTo(9_000);
         assertThat(api.memberBalance(buyer)).isEqualTo(7_000);
         assertThat(eventsOf(no)).containsExactly("DEPOSIT_RESERVED", "CREDIT_CARD_PAYMENT_COMPLETED",
-                "DEPOSIT_PAYMENT_COMPLETED", "PURCHASE_CONFIRMED");
+                "CREDIT_CARD_SETTLEMENT_RECEIVED", "DEPOSIT_PAYMENT_COMPLETED", "PURCHASE_CONFIRMED");
     }
 
     @Test
@@ -113,7 +116,7 @@ class OrderLedgerIntegrationTest {
     }
 
     @Test
-    @DisplayName("계좌이체 결제 후 취소: 결제 금액과 예치금을 모두 구매자 예치금으로 돌려준다")
+    @DisplayName("계좌이체 결제 후 취소: 결제 금액과 예치금을 모두 구매자 예치금으로 돌려준다. 정산 입금은 그대로다")
     void bankTransferCancelAfterPayment() throws Exception {
         api.charge(buyer, 1_000);
         Map<String, Long> before = api.systemBalances();
@@ -126,13 +129,16 @@ class OrderLedgerIntegrationTest {
         Map<String, Long> after = api.systemBalances();
         assertThat(api.memberBalance(buyer)).isEqualTo(6_000);
         assertThat(diff(before, after, "2100")).isZero();
-        assertThat(diff(before, after, "1120")).isEqualTo(5_000);
+        assertThat(diff(before, after, "1120")).isZero();
+        assertThat(diff(before, after, "1100")).isEqualTo(4_950);
+        assertThat(diff(before, after, "5100")).isEqualTo(50);
         assertThat(eventsOf(no)).containsExactly("DEPOSIT_RESERVED", "BANK_TRANSFER_PAYMENT_COMPLETED",
-                "DEPOSIT_PAYMENT_COMPLETED", "BANK_TRANSFER_PAYMENT_CANCELLED", "DEPOSIT_PAYMENT_CANCELLED");
+                "BANK_TRANSFER_SETTLEMENT_RECEIVED", "DEPOSIT_PAYMENT_COMPLETED", "BANK_TRANSFER_PAYMENT_CANCELLED",
+                "DEPOSIT_PAYMENT_CANCELLED");
     }
 
     @Test
-    @DisplayName("카드 결제 후 취소: 카드 매출채권을 역분개하고 예치금은 쓰지 않았으면 기록이 없다")
+    @DisplayName("카드 결제 후 취소: 카드 매출채권을 역분개하고 PG 가 정산 입금액과 수수료를 돌려받는다")
     void cardCancelAfterPayment() throws Exception {
         Map<String, Long> before = api.systemBalances();
         long no = order("CARD", 4_000, 0);
@@ -142,8 +148,11 @@ class OrderLedgerIntegrationTest {
         Map<String, Long> after = api.systemBalances();
         assertThat(diff(before, after, "1111")).isZero();
         assertThat(diff(before, after, "2100")).isZero();
+        assertThat(diff(before, after, "1100")).isZero();
+        assertThat(diff(before, after, "5100")).isZero();
         assertThat(api.memberBalance(buyer)).isZero();
-        assertThat(eventsOf(no)).containsExactly("CREDIT_CARD_PAYMENT_COMPLETED", "CREDIT_CARD_PAYMENT_CANCELLED");
+        assertThat(eventsOf(no)).containsExactly("CREDIT_CARD_PAYMENT_COMPLETED", "CREDIT_CARD_SETTLEMENT_RECEIVED",
+                "CREDIT_CARD_PAYMENT_CANCELLED", "CREDIT_CARD_SETTLEMENT_CANCELLED");
     }
 
     @Test
@@ -154,6 +163,6 @@ class OrderLedgerIntegrationTest {
         change(seller, no, "PREPARING").andExpect(status().isOk());
         change(seller, no, "SHIPPING").andExpect(status().isOk());
 
-        assertThat(eventsOf(no)).containsExactly("CREDIT_CARD_PAYMENT_COMPLETED");
+        assertThat(eventsOf(no)).containsExactly("CREDIT_CARD_PAYMENT_COMPLETED", "CREDIT_CARD_SETTLEMENT_RECEIVED");
     }
 }

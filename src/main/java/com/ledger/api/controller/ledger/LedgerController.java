@@ -78,11 +78,10 @@ public class LedgerController {
                 LedgerTransactionWebResponse::from);
     }
 
-    @Operation(summary = "원장 기록 (예치금 충전, 결산 정리 분개, PG 정산 입금)",
+    @Operation(summary = "원장 기록 (예치금 충전, 결산 정리 분개)",
             description = "eventType 의 분개 규칙대로 거래와 분개를 기록하고 잔액에 전기한다. "
                     + "처음이면 201, 같은 (eventType, eventId) 가 이미 있으면 기록하지 않고 200 으로 기존 거래를 돌려준다. "
-                    + "API 로는 DEPOSIT_CHARGED, ADJUSTING_ENTRY 와 PG 정산 입금(*_SETTLEMENT_RECEIVED, amount 는 수수료 빼기 전 금액, "
-                    + "fee 는 PG 수수료)만 받는다.")
+                    + "API 로는 DEPOSIT_CHARGED, ADJUSTING_ENTRY 만 받는다. PG 정산 입금은 결제완료 때 함께 기록된다.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "기록됨"),
             @ApiResponse(responseCode = "200", description = "이미 기록된 이벤트"),

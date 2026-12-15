@@ -6,7 +6,7 @@ import java.util.List;
  * 분개 규칙에 넣는 값. 이벤트마다 필요한 값이 다르다 ({@link LedgerEventType#validate(PostingInput)}).
  *
  * @param amount         금액 (원): 결제 금액, 충전 금액 등. 마감 분개는 차변 합
- * @param fee            판매수수료 (PURCHASE_CONFIRMED), PG 수수료 (*_SETTLEMENT_RECEIVED)
+ * @param fee            판매수수료 (PURCHASE_CONFIRMED), PG 수수료 (*_SETTLEMENT_RECEIVED, *_SETTLEMENT_CANCELLED)
  * @param sellerId       판매자 회원 id (PURCHASE_CONFIRMED)
  * @param buyerId        구매자 회원 id (예치금 관련, 계좌이체 결제 취소)
  * @param memberId       충전 회원 id (DEPOSIT_CHARGED)

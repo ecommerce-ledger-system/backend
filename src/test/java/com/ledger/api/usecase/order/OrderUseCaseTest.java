@@ -99,7 +99,7 @@ class OrderUseCaseTest {
     }
 
     @Test
-    @DisplayName("상태 이름을 해석해 도메인 서비스에 넘기고, 결제완료를 원장에 기록한다")
+    @DisplayName("상태 이름을 해석해 도메인 서비스에 넘기고, 결제완료와 PG 정산 입금을 원장에 기록한다")
     void changeStatus() {
         OrderHistory history = OrderHistory.reconstitute(5L, 10L, OrderStatus.CREATED, OrderStatus.PAID, 1L, "결제", NOW);
         when(orderService.changeStatus(10L, 1L, OrderStatus.PAID, "결제"))
@@ -110,11 +110,14 @@ class OrderUseCaseTest {
 
         assertThat(response.status()).isEqualTo("PAID");
         ArgumentCaptor<LedgerPostCommand> posted = ArgumentCaptor.forClass(LedgerPostCommand.class);
-        verify(ledgerService, times(2)).post(posted.capture());
+        verify(ledgerService, times(3)).post(posted.capture());
         assertThat(posted.getAllValues())
-                .extracting(LedgerPostCommand::eventType, c -> c.input().amount(), LedgerPostCommand::eventId)
+                .extracting(LedgerPostCommand::eventType, c -> c.input().amount(), c -> c.input().fee(),
+                        LedgerPostCommand::eventId)
                 .containsExactly(
-                        org.assertj.core.groups.Tuple.tuple(LedgerEventType.CREDIT_CARD_PAYMENT_COMPLETED, 7000L, "order_history:5"),
-                        org.assertj.core.groups.Tuple.tuple(LedgerEventType.DEPOSIT_PAYMENT_COMPLETED, 3000L, "order_history:5"));
+                        org.assertj.core.groups.Tuple.tuple(LedgerEventType.CREDIT_CARD_PAYMENT_COMPLETED, 7000L, null, "order_history:5"),
+                        // 결제완료 직후 PG 정산 입금 (카드 수수료 2.2%)
+                        org.assertj.core.groups.Tuple.tuple(LedgerEventType.CREDIT_CARD_SETTLEMENT_RECEIVED, 7000L, 154L, "order_history:5"),
+                        org.assertj.core.groups.Tuple.tuple(LedgerEventType.DEPOSIT_PAYMENT_COMPLETED, 3000L, null, "order_history:5"));
     }
 }

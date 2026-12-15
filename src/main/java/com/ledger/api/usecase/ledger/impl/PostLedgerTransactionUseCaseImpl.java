@@ -57,9 +57,6 @@ public class PostLedgerTransactionUseCaseImpl implements PostLedgerTransactionUs
         if (request.autoReverse() && eventType != LedgerEventType.ADJUSTING_ENTRY) {
             throw new InvalidInputException("autoReverse 는 ADJUSTING_ENTRY 에만 쓸 수 있습니다.");
         }
-        if (request.fee() != null) {
-            input = input.withFee(request.fee());
-        }
         if (eventType == LedgerEventType.ADJUSTING_ENTRY && request.adjustmentType() != null) {
             input = input.withAdjustment(AdjustmentType.from(request.adjustmentType()));
         }

@@ -17,24 +17,21 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Random;
-import java.util.Set;
 
 /**
  * 데모 데이터 시나리오: 지난달 1일 00:00(한국 시간)부터 {@code now} 까지의 거래를 만든다.
  *
  * <p>API 와 같은 유스케이스를 거치므로 주문 규칙, 주문 이력, 원장 분개가 실제 동작과 같다.
  * 각 사건은 {@link OverridableClock#at} 으로 그 사건의 시각에 실행해, 주문 시각과 원장 effective_at 이 과거 날짜로 남는다.
- * 사건마다 유스케이스가 각자 트랜잭션을 연다. 지금보다 뒤의 사건(아직 오지 않은 배송·정산 등)은 만들지 않는다.
+ * 사건마다 유스케이스가 각자 트랜잭션을 연다. 지금보다 뒤의 사건(아직 오지 않은 배송·구매확정 등)은 만들지 않는다.
  *
  * <p>만드는 것
  * <ul>
@@ -42,8 +39,7 @@ import java.util.Set;
  *   <li>예치금 충전 (구매자), 중복 충전과 그 역분개 1건</li>
  *   <li>주문 (하루 1~3건): 카드·계좌이체·휴대폰, 예치금 미사용·일부·전액, 결제 전 취소, 결제 후 취소,
  *       상품 준비 중 취소, 배송, 구매확정, 반품, 결제하지 않은 주문</li>
- *   <li>PG 정산 입금: 결제수단별로 결제일 +2일 10:00 에 그날 결제분(정산 전 취소분 차감)을 수수료를 떼고 입금</li>
- *   <li>지난달 말 결산 정리 분개: 아직 정산되지 않은 지난달 결제분의 PG 수수료를 미지급비용으로 계상 (autoReverse)</li>
+ *   <li>PG 정산 입금: 결제완료 때 주문 유스케이스가 함께 기록한다 (카드·휴대폰 결제 취소면 정산 회수도)</li>
  * </ul>
  * 기간 마감은 하지 않는다. 지난달은 바로 마감해 볼 수 있고, 이번 달은 계속 기록할 수 있다.
  */
@@ -51,11 +47,6 @@ public class DemoDataScenario {
 
     private static final Logger log = LoggerFactory.getLogger(DemoDataScenario.class);
     private static final ZoneId ZONE = ZoneId.of("Asia/Seoul");
-    private static final List<String> METHODS = List.of("CARD", "BANK_TRANSFER", "MOBILE");
-    /** 결제수단별 PG 수수료율 (천분율) */
-    private static final Map<String, Long> PG_FEE_PER_MILLE = Map.of("CARD", 22L, "BANK_TRANSFER", 10L, "MOBILE", 35L);
-    private static final int SETTLEMENT_DAYS = 2;
-    private static final LocalTime SETTLEMENT_TIME = LocalTime.of(10, 0);
 
     private final OverridableClock clock;
     private final JoinMemberUseCase joinMember;
@@ -106,9 +97,6 @@ public class DemoDataScenario {
         private final List<Long> sellers = new ArrayList<>();
         /** 구매자별로 지금 쓸 수 있는 예치금 (주문에 예치금을 얼마나 쓸지 정할 때 쓴다) */
         private final Map<Long, Long> deposits = new HashMap<>();
-        /** (결제수단, 결제일) 별 정산할 금액 */
-        private final Map<String, Long> settlementBuckets = new HashMap<>();
-        private final Set<String> settled = new HashSet<>();
 
         private int orders;
         private int failures;
@@ -135,14 +123,7 @@ public class DemoDataScenario {
                 for (int i = 0; i < count; i++) {
                     schedule(at(day, 9 + random.nextInt(13), random.nextInt(60)), "order", this::newOrder);
                 }
-                for (String method : METHODS) {
-                    LocalDate paidOn = day;
-                    schedule(paidOn.plusDays(SETTLEMENT_DAYS).atTime(SETTLEMENT_TIME).atZone(ZONE).toInstant(),
-                            "settlement", () -> settle(method, paidOn));
-                }
             }
-            LocalDate lastDay = previousMonth.atEndOfMonth();
-            schedule(at(lastDay, 23, 50), "month-end accrual", this::accruePgFees);
 
             while (!queue.isEmpty()) {
                 Event event = queue.poll();
@@ -268,10 +249,6 @@ public class DemoDataScenario {
 
         private void pay(DemoOrder order) {
             change(order, order.buyer, "PAID", "결제 완료");
-            if (order.payment > 0) {
-                order.paidOn = today();
-                settlementBuckets.merge(bucket(order.method, order.paidOn), order.payment, Long::sum);
-            }
         }
 
         private void cancelBeforePayment(DemoOrder order) {
@@ -281,21 +258,12 @@ public class DemoDataScenario {
             }
         }
 
-        /**
-         * 결제 후 취소. 카드·휴대폰은 승인 취소라 PG 에서 받을 돈이 준다: 아직 정산 전이면 그 결제일 몫에서,
-         * 이미 정산했으면 취소한 날 정산에서 뺀다. 계좌이체는 이미 받은 돈이라 구매자 예치금으로 돌려주고 정산은 그대로다.
-         */
+        /** 결제 후 취소. 계좌이체 결제 금액과 쓴 예치금은 구매자 예치금으로 돌아온다 (카드·휴대폰은 승인 취소) */
         private void cancelAfterPayment(DemoOrder order) {
             change(order, order.buyer, "CANCELLED", "결제 후 주문 취소");
             long refundedToDeposit = order.deposit;
-            if (order.payment > 0) {
-                if ("BANK_TRANSFER".equals(order.method)) {
-                    refundedToDeposit += order.payment;
-                } else {
-                    String paidBucket = bucket(order.method, order.paidOn);
-                    String target = settled.contains(paidBucket) ? bucket(order.method, today()) : paidBucket;
-                    settlementBuckets.merge(target, -order.payment, Long::sum);
-                }
+            if (order.payment > 0 && "BANK_TRANSFER".equals(order.method)) {
+                refundedToDeposit += order.payment;
             }
             deposits.merge(order.buyer, refundedToDeposit, Long::sum);
         }
@@ -310,49 +278,6 @@ public class DemoDataScenario {
             int mode = random.nextInt(100);
             long wanted = mode < 45 ? 0 : mode < 80 ? total * (1 + random.nextInt(5)) / 10 / 1_000 * 1_000 : total;
             return wanted <= available ? wanted : 0;
-        }
-
-        // ---------------------------------------------------------------- PG 정산
-
-        /** 결제일 +2일 10:00: 그날 결제분을 수수료를 떼고 입금. 받을 돈이 0 이하이면 다음 날 정산으로 넘긴다. */
-        private void settle(String method, LocalDate paidOn) {
-            String key = bucket(method, paidOn);
-            settled.add(key);
-            long amount = settlementBuckets.getOrDefault(key, 0L);
-            if (amount <= 0) {
-                if (amount < 0) {
-                    settlementBuckets.merge(bucket(method, paidOn.plusDays(1)), amount, Long::sum);
-                }
-                return;
-            }
-            postTransaction.post(new PostLedgerTransactionAppRequest(method.equals("CARD")
-                    ? "CREDIT_CARD_SETTLEMENT_RECEIVED" : method + "_SETTLEMENT_RECEIVED",
-                    "seed-settlement:" + key, "settlement:" + key, clock.instant(), amount, null, null,
-                    "PG 정산 입금 (" + paidOn + " 결제분)", false, pgFee(method, amount)));
-        }
-
-        /** 지난달 말 아직 정산되지 않은 지난달 결제분의 PG 수수료를 미지급비용으로 계상하고, 다음 달 1일에 자동 역분개 */
-        private void accruePgFees() {
-            long fee = 0;
-            for (String method : METHODS) {
-                for (int d = 0; d < SETTLEMENT_DAYS; d++) {
-                    LocalDate paidOn = previousMonth.atEndOfMonth().minusDays(d);
-                    long amount = settlementBuckets.getOrDefault(bucket(method, paidOn), 0L);
-                    if (amount > 0) {
-                        fee += pgFee(method, amount);
-                    }
-                }
-            }
-            if (fee <= 0) {
-                return;
-            }
-            postTransaction.post(new PostLedgerTransactionAppRequest("ADJUSTING_ENTRY",
-                    "seed-accrual:" + previousMonth + ":pg-fee", "period:" + previousMonth, clock.instant(), fee,
-                    null, "ACCRUED_EXPENSE", previousMonth + " 말 미정산 결제분 PG 수수료", true, null));
-        }
-
-        private long pgFee(String method, long amount) {
-            return amount * PG_FEE_PER_MILLE.get(method) / 1_000;
         }
 
         // ---------------------------------------------------------------- 도구
@@ -376,10 +301,6 @@ public class DemoDataScenario {
             return day.atTime(hour, minute).atZone(ZONE).toInstant();
         }
 
-        private LocalDate today() {
-            return clock.instant().atZone(ZONE).toLocalDate();
-        }
-
         private String pickMethod() {
             int r = random.nextInt(100);
             return r < 50 ? "CARD" : r < 75 ? "BANK_TRANSFER" : "MOBILE";
@@ -389,9 +310,6 @@ public class DemoDataScenario {
             return ids.get(random.nextInt(ids.size()));
         }
 
-        private static String bucket(String method, LocalDate paidOn) {
-            return method + ":" + paidOn;
-        }
     }
 
     private record Event(Instant time, long sequence, String label, Runnable action) implements Comparable<Event> {
@@ -409,7 +327,6 @@ public class DemoDataScenario {
         private final String method;
         private final long payment;
         private final long deposit;
-        private LocalDate paidOn;
 
         DemoOrder(long no, long buyer, long seller, String method, long payment, long deposit) {
             this.no = no;

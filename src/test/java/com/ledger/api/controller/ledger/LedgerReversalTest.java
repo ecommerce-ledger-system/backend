@@ -90,31 +90,15 @@ class LedgerReversalTest {
     }
 
     @Test
-    @DisplayName("PG 정산 입금: 채권이 줄고 수수료를 뺀 만큼 보통예금, 수수료만큼 지급수수료가 는다. 역분개할 수 있다")
-    void settlementReceived() throws Exception {
-        Map<String, Long> before = api.balances();
-        String json = """
+    @DisplayName("PG 정산 입금은 결제완료 때 함께 기록되므로 API 로 직접 기록할 수 없다")
+    void settlementIsNotManual() throws Exception {
+        api.postTransaction("""
                 {"eventType": "CREDIT_CARD_SETTLEMENT_RECEIVED", "eventId": "settle:%s",
                  "referenceId": "settlement:CARD:2026-12-02", "effectiveAt": "2026-12-02T10:00:00+09:00",
-                 "amount": 30000, "fee": 600}
-                """.formatted(UUID.randomUUID());
-        long settled = id(api.postTransaction(json).andExpect(status().isCreated())
-                .andExpect(jsonPath("$.entries.length()").value(3)));
-
-        Map<String, Long> after = api.balances();
-        assertThat(LedgerApiSupport.diff(before, after, "1100")).isEqualTo(29_400);
-        assertThat(LedgerApiSupport.diff(before, after, "5100")).isEqualTo(600);
-        assertThat(LedgerApiSupport.diff(before, after, "1111")).isEqualTo(-30_000);
-
-        reverse(settled, "{}").andExpect(status().isCreated());
-        assertThat(LedgerApiSupport.diff(before, api.balances(), "1111")).isZero();
-
-        api.postTransaction("""
-                {"eventType": "MOBILE_SETTLEMENT_RECEIVED", "eventId": "settle:%s", "referenceId": "settlement:MOBILE",
-                 "effectiveAt": "2026-12-02T10:00:00+09:00", "amount": 1000}
+                 "amount": 30000}
                 """.formatted(UUID.randomUUID()))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(containsString("fee")));
+                .andExpect(jsonPath("$.message").value(containsString("API 로 기록할 수 없는 eventType")));
     }
 
     @Test

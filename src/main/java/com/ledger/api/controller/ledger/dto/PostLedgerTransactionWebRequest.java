@@ -12,8 +12,7 @@ import java.time.OffsetDateTime;
 /** 원장 직접 기록 요청 본문 (예치금 충전, 결산 정리 분개). */
 @Schema(description = "원장 기록 요청")
 public record PostLedgerTransactionWebRequest(
-        @Schema(description = "이벤트 종류", example = "DEPOSIT_CHARGED", allowableValues = {"DEPOSIT_CHARGED", "ADJUSTING_ENTRY",
-                "CREDIT_CARD_SETTLEMENT_RECEIVED", "BANK_TRANSFER_SETTLEMENT_RECEIVED", "MOBILE_SETTLEMENT_RECEIVED"},
+        @Schema(description = "이벤트 종류", example = "DEPOSIT_CHARGED", allowableValues = {"DEPOSIT_CHARGED", "ADJUSTING_ENTRY"},
                 requiredMode = Schema.RequiredMode.REQUIRED)
         @NotBlank(message = "eventType은 필수입니다.")
         String eventType,
@@ -33,7 +32,7 @@ public record PostLedgerTransactionWebRequest(
         @NotNull(message = "effectiveAt은 필수입니다.")
         OffsetDateTime effectiveAt,
 
-        @Schema(description = "금액 (원). 정산 입금은 정산 대상 결제 금액 합 (수수료를 빼기 전)", example = "10000",
+        @Schema(description = "금액 (원)", example = "10000",
                 requiredMode = Schema.RequiredMode.REQUIRED)
         @NotNull(message = "amount는 필수입니다.")
         @Positive(message = "amount는 0보다 커야 합니다.")
@@ -53,14 +52,10 @@ public record PostLedgerTransactionWebRequest(
         @Schema(description = "true 면 다음 달 1일 00:00(한국 시간)자 역분개(REVERSAL)도 함께 기록한다. "
                 + "ADJUSTING_ENTRY 에만 쓸 수 있다 (주로 ACCRUED_REVENUE, ACCRUED_EXPENSE). 기본 false",
                 example = "false")
-        Boolean autoReverse,
-
-        @Schema(description = "PG 수수료 (원). *_SETTLEMENT_RECEIVED 에 필요 (없으면 0). 실제 입금액은 amount - fee",
-                example = "300")
-        Long fee
+        Boolean autoReverse
 ) {
     public PostLedgerTransactionAppRequest toAppRequest() {
         return new PostLedgerTransactionAppRequest(eventType, eventId, referenceId, effectiveAt.toInstant(), amount,
-                memberId, adjustmentType, memo, Boolean.TRUE.equals(autoReverse), fee);
+                memberId, adjustmentType, memo, Boolean.TRUE.equals(autoReverse));
     }
 }
