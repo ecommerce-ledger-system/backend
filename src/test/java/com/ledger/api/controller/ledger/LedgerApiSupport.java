@@ -49,13 +49,14 @@ public record LedgerApiSupport(MockMvc mockMvc) {
         return ((Number) JsonPath.read(body, "$.balance")).longValue();
     }
 
-    /** 시스템 계정 코드 → 잔액 (수정 후 시산표) */
+    /** 시스템 계정 코드 → 잔액 (지금 잔액 시산표) */
     public Map<String, Long> systemBalances() throws Exception {
-        return balances(true);
+        return balances();
     }
 
-    public Map<String, Long> balances(boolean adjusted) throws Exception {
-        String body = mockMvc.perform(get("/api/v1/ledger/trial-balance").param("adjusted", String.valueOf(adjusted)))
+    /** 계정 코드 → 지금 잔액 */
+    public Map<String, Long> balances() throws Exception {
+        String body = mockMvc.perform(get("/api/v1/ledger/trial-balance"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         List<Map<String, Object>> rows = JsonPath.read(body, "$");
         return rows.stream().collect(java.util.stream.Collectors.toMap(

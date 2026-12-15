@@ -87,18 +87,6 @@ public class LedgerTransactionPersistenceAdapter implements LedgerTransactionRep
     }
 
     @Override
-    public List<LedgerTransaction.BalanceDelta> sumByAccount(LedgerEventType eventType) {
-        Map<Long, long[]> sums = new TreeMap<>();
-        for (Object[] row : entries.sumByAccountAndDirection(eventType)) {
-            long[] sum = sums.computeIfAbsent((Long) row[0], id -> new long[2]);
-            sum[row[1] == Direction.DEBIT ? 0 : 1] += ((Number) row[2]).longValue();
-        }
-        return sums.entrySet().stream()
-                .map(e -> new LedgerTransaction.BalanceDelta(e.getKey(), e.getValue()[0], e.getValue()[1]))
-                .toList();
-    }
-
-    @Override
     public List<AccountMovement> sumByAccount(Instant from, Instant to) {
         List<Object[]> rows = from == null
                 ? entries.sumByAccountDirectionAndEventBefore(to)

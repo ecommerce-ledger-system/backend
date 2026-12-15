@@ -68,18 +68,4 @@ class LedgerBalanceTest {
     void memberCode() {
         assertThat(LedgerAccount.memberDeposit(42L, NOW).getCode()).isEqualTo("10042");
     }
-
-    @Test
-    @DisplayName("수정 전 잔액은 지정한 금액을 뺀 값이고 원래 잔액은 그대로다")
-    void without() {
-        LedgerAccount expense = account(LedgerAccount.system(SystemAccount.COMMISSION_EXPENSE, NOW), 4L);
-        LedgerBalance balance = LedgerBalance.opened(4L, NOW);
-        balance.post(expense, 800, 0, NOW);
-
-        LedgerBalance before = balance.without(expense, 300, 0);
-
-        assertThat(before.getBalance()).isEqualTo(500);
-        assertThat(before.getDebitTotal()).isEqualTo(500);
-        assertThat(balance.getBalance()).isEqualTo(800);
-    }
 }

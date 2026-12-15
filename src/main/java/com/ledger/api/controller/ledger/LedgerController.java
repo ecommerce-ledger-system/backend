@@ -124,10 +124,10 @@ public class LedgerController {
     }
 
     @Operation(summary = "시산표",
-            description = "모든 계정의 차변·대변 합계와 잔액. adjusted=true(기본) 수정 후 시산표, false 면 결산 정리 분개를 뺀 수정 전 시산표")
+            description = "모든 계정의 지금 차변·대변 합계와 잔액. 수정 전·후 시산표는 기간 시산표(/periods/{period}/trial-balance)로 본다")
     @GetMapping("/trial-balance")
-    public List<LedgerAccountWebResponse> trialBalance(@RequestParam(defaultValue = "true") boolean adjusted) {
-        return readUseCase.readTrialBalance(adjusted).stream().map(LedgerAccountWebResponse::from).toList();
+    public List<LedgerAccountWebResponse> trialBalance() {
+        return readUseCase.readTrialBalance().stream().map(LedgerAccountWebResponse::from).toList();
     }
 
     @Operation(summary = "마감한 회계 기간 목록", description = "한국 시간 기준 월 단위, 최신 순")

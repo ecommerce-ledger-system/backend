@@ -44,8 +44,8 @@ public class ReadLedgerUseCaseImpl implements ReadLedgerUseCase {
     }
 
     @Override
-    public List<LedgerAccountAppResponse> readTrialBalance(boolean adjusted) {
-        return ledgerService.trialBalance(adjusted).stream().map(LedgerAccountAppResponse::from).toList();
+    public List<LedgerAccountAppResponse> readTrialBalance() {
+        return ledgerService.trialBalance().stream().map(LedgerAccountAppResponse::from).toList();
     }
 
     @Override

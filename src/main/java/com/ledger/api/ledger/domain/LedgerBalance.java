@@ -56,12 +56,6 @@ public class LedgerBalance {
         this.updatedAt = now;
     }
 
-    /** 지정한 차변·대변 금액을 뺀 잔액 (수정 전 시산표용, 이 객체는 그대로) */
-    public LedgerBalance without(LedgerAccount account, long debit, long credit) {
-        return new LedgerBalance(accountId, debitTotal - debit, creditTotal - credit,
-                balance - account.balanceChange(debit, credit), version, updatedAt);
-    }
-
     public long getAccountId() {
         return accountId;
     }

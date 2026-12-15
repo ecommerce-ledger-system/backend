@@ -101,7 +101,7 @@ CREATED ─→ PAID ─→ PREPARING ─→ SHIPPING ─→ DELIVERED ─→ CON
 | `GET` | `/api/v1/ledger/transactions` | 원장 거래 목록, 분개 포함 (`referenceId`, `eventType`, `page`, `size`, 최신 순) | `200` |
 | `POST` | `/api/v1/ledger/transactions` | 예치금 충전(`DEPOSIT_CHARGED`), 결산 정리 분개(`ADJUSTING_ENTRY`), PG 정산 입금(`*_SETTLEMENT_RECEIVED`) 기록 | `201`, 이미 있으면 `200` |
 | `POST` | `/api/v1/ledger/transactions/{transactionId}/reverse` | 역분개 (`effectiveAt`, `memo` 선택, 본문 생략 가능) | `201`, 이미 역분개했으면 `200` |
-| `GET` | `/api/v1/ledger/trial-balance` | 시산표 (`adjusted=true` 수정 후, `false` 결산 정리 분개를 뺀 수정 전) | `200` |
+| `GET` | `/api/v1/ledger/trial-balance` | 시산표: 모든 계정의 지금 잔액 (수정 전·후는 기간 시산표로) | `200` |
 | `GET` | `/api/v1/ledger/accounts/members/{memberId}` | 회원 예치금 계정과 잔액 (계정이 없으면 `404`) | `200` |
 | `GET` | `/api/v1/ledger/accounts/{accountId}` | 계정과 잔액 | `200` |
 | `GET` | `/api/v1/ledger/accounts/{accountId}/entries` | 계정별 원장 (`page`, `size`, 최신 순) | `200` |
@@ -168,7 +168,7 @@ curl -i -X POST http://localhost:8080/api/v1/ledger/transactions \
 ```
 
 ```bash
-curl 'http://localhost:8080/api/v1/ledger/trial-balance?adjusted=false'
+curl 'http://localhost:8080/api/v1/ledger/periods/2026-11/trial-balance'
 ```
 
 오류 응답은 모두 같은 형식이고, `fieldErrors`는 검증에 실패했을 때만 포함됩니다.

@@ -16,8 +16,8 @@ public interface ReadLedgerUseCase {
     /** 거래 목록 (분개 포함), 최신 순. referenceId, eventType 은 null 이면 거르지 않는다. */
     PageResult<LedgerTransactionAppResponse> readTransactions(String referenceId, String eventType, PageQuery pageQuery);
 
-    /** 시산표. adjusted=false 면 결산 정리 분개를 뺀 수정 전 시산표. */
-    List<LedgerAccountAppResponse> readTrialBalance(boolean adjusted);
+    /** 시산표: 모든 계정의 지금 잔액 */
+    List<LedgerAccountAppResponse> readTrialBalance();
 
     LedgerAccountAppResponse readMemberAccount(long memberId);
 
