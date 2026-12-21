@@ -1,8 +1,7 @@
 package com.ledger.api.usecase.order.ledger;
 
-import com.ledger.api.ledger.application.LedgerPostCommand;
+import com.ledger.api.ledger.domain.LedgerEvent;
 import com.ledger.api.ledger.domain.LedgerEventType;
-import com.ledger.api.ledger.domain.PostingInput;
 import com.ledger.api.order.application.OrderStatusChange;
 import com.ledger.api.order.domain.Order;
 import com.ledger.api.order.domain.OrderHistory;
@@ -16,7 +15,8 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * 주문 이벤트 → 원장 기록 요청. 주문 유스케이스가 주문과 같은 트랜잭션에서 기록한다.
+ * 주문 이벤트 → 원장 이벤트. 주문 유스케이스가 주문 트랜잭션을 커밋하기 전에 원장 서비스(ledger-api)에 기록한다.
+ * 분개 규칙(어느 계정에 얼마)은 원장이 갖고, 여기서는 이벤트 종류와 금액·회원만 정한다.
  *
  * <ul>
  *   <li>주문 생성 (예치금 사용): DEPOSIT_RESERVED (회원 예치금 → 예치금 결제 예약금). event_id = order:{주문 번호}</li>
@@ -63,16 +63,17 @@ public final class OrderLedgerPostings {
     }
 
     /** 예치금을 쓴 주문이면 예치금 예약 */
-    public static Optional<LedgerPostCommand> forCreation(Order order) {
+    public static Optional<LedgerEvent> forCreation(Order order) {
         if (order.getDepositAmount() <= 0) {
             return Optional.empty();
         }
         String key = "order:" + order.getNo();
-        return Optional.of(new LedgerPostCommand(LedgerEventType.DEPOSIT_RESERVED, key, key, order.getCreatedAt(),
-                PostingInput.of(order.getDepositAmount()).withBuyer(order.getBuyerId()), null));
+        return Optional.of(LedgerEvent.of(LedgerEventType.DEPOSIT_RESERVED, key, key, order.getCreatedAt(),
+                order.getDepositAmount()).withBuyer(order.getBuyerId()));
     }
 
-    public static List<LedgerPostCommand> forStatusChange(OrderStatusChange change) {
+    /** 상태 변경에 따른 원장 이벤트들. 원장의 한 트랜잭션으로 함께 기록해야 한다. */
+    public static List<LedgerEvent> forStatusChange(OrderStatusChange change) {
         Order order = change.order();
         long payment = order.getPaymentAmount();
         long deposit = order.getDepositAmount();
@@ -96,8 +97,8 @@ public final class OrderLedgerPostings {
                 }
             }
             case CONFIRMED -> {
-                return List.of(command(LedgerEventType.PURCHASE_CONFIRMED, change.history(), order,
-                        PostingInput.of(order.getTotalAmount()).withSale(order.getSellerId(), order.getFee())));
+                return List.of(event(LedgerEventType.PURCHASE_CONFIRMED, change.history(), order, order.getTotalAmount())
+                        .withSale(order.getSellerId(), order.getFee()));
             }
             default -> {
                 return List.of();
@@ -106,22 +107,21 @@ public final class OrderLedgerPostings {
         return requests.stream()
                 .filter(r -> r.amount() > 0)
                 .map(r -> {
-                    PostingInput input = PostingInput.of(r.amount());
+                    LedgerEvent event = event(r.eventType(), change.history(), order, r.amount());
                     if (r.withBuyer()) {
-                        input = input.withBuyer(order.getBuyerId());
+                        event = event.withBuyer(order.getBuyerId());
                     }
                     if (r.fee() != null) {
-                        input = input.withFee(r.fee());
+                        event = event.withFee(r.fee());
                     }
-                    return command(r.eventType(), change.history(), order, input);
+                    return event;
                 })
                 .toList();
     }
 
-    private static LedgerPostCommand command(LedgerEventType eventType, OrderHistory history, Order order,
-                                             PostingInput input) {
-        return new LedgerPostCommand(eventType, "order_history:" + history.getId(), "order:" + order.getNo(),
-                history.getCreatedAt(), input, null);
+    private static LedgerEvent event(LedgerEventType eventType, OrderHistory history, Order order, long amount) {
+        return LedgerEvent.of(eventType, "order_history:" + history.getId(), "order:" + order.getNo(),
+                history.getCreatedAt(), amount);
     }
 
     /** 결제 금액에 붙는 PG 수수료 (원 미만 버림) */

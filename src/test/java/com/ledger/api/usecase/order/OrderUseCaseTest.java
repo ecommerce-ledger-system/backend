@@ -1,8 +1,8 @@
 package com.ledger.api.usecase.order;
 
 import com.ledger.api.common.exception.InvalidInputException;
-import com.ledger.api.ledger.application.LedgerPostCommand;
 import com.ledger.api.ledger.application.LedgerService;
+import com.ledger.api.ledger.domain.LedgerEvent;
 import com.ledger.api.ledger.domain.LedgerEventType;
 import com.ledger.api.member.application.MemberService;
 import com.ledger.api.order.application.OrderService;
@@ -23,6 +23,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.time.Instant;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -70,12 +71,15 @@ class OrderUseCaseTest {
         assertThat(response.totalAmount()).isEqualTo(10000);
         assertThat(response.paymentAmount()).isEqualTo(7000);
         assertThat(response.status()).isEqualTo("CREATED");
-        ArgumentCaptor<LedgerPostCommand> posted = ArgumentCaptor.forClass(LedgerPostCommand.class);
-        verify(ledgerService).post(posted.capture());
-        assertThat(posted.getValue().eventType()).isEqualTo(LedgerEventType.DEPOSIT_RESERVED);
-        assertThat(posted.getValue().eventId()).isEqualTo("order:10");
-        assertThat(posted.getValue().input().amount()).isEqualTo(3000);
-        assertThat(posted.getValue().input().buyerId()).isEqualTo(1L);
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LedgerEvent>> recorded = ArgumentCaptor.forClass(List.class);
+        verify(ledgerService).record(recorded.capture());
+        assertThat(recorded.getValue()).singleElement().satisfies(event -> {
+            assertThat(event.eventType()).isEqualTo(LedgerEventType.DEPOSIT_RESERVED);
+            assertThat(event.eventId()).isEqualTo("order:10");
+            assertThat(event.amount()).isEqualTo(3000);
+            assertThat(event.buyerId()).isEqualTo(1L);
+        });
     }
 
     @Test
@@ -109,11 +113,12 @@ class OrderUseCaseTest {
                 .changeStatus(new ChangeOrderStatusAppRequest(10L, 1L, "PAID", "결제"));
 
         assertThat(response.status()).isEqualTo("PAID");
-        ArgumentCaptor<LedgerPostCommand> posted = ArgumentCaptor.forClass(LedgerPostCommand.class);
-        verify(ledgerService, times(3)).post(posted.capture());
-        assertThat(posted.getAllValues())
-                .extracting(LedgerPostCommand::eventType, c -> c.input().amount(), c -> c.input().fee(),
-                        LedgerPostCommand::eventId)
+        // 세 이벤트를 원장의 한 트랜잭션으로 함께 기록한다
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LedgerEvent>> recorded = ArgumentCaptor.forClass(List.class);
+        verify(ledgerService, times(1)).record(recorded.capture());
+        assertThat(recorded.getValue())
+                .extracting(LedgerEvent::eventType, LedgerEvent::amount, LedgerEvent::fee, LedgerEvent::eventId)
                 .containsExactly(
                         org.assertj.core.groups.Tuple.tuple(LedgerEventType.CREDIT_CARD_PAYMENT_COMPLETED, 7000L, null, "order_history:5"),
                         // 결제완료 직후 PG 정산 입금 (카드 수수료 2.2%)

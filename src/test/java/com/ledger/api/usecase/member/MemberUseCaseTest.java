@@ -50,7 +50,7 @@ class MemberUseCaseTest {
                 .join(new JoinMemberAppRequest("user1@example.com"));
 
         verify(memberService).join("user1@example.com");
-        verify(ledgerService).ensureMemberAccount(1L);
+        verify(ledgerService).registerMemberAccount(1L);
         assertThat(response).isEqualTo(new MemberAppResponse(1L, "user1@example.com", NOW, NOW));
     }
 

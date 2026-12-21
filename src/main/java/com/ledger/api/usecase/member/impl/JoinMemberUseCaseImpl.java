@@ -10,7 +10,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 회원가입 유스케이스 구현. 트랜잭션 경계가 여기에 있다 — 회원과 회원 예치금 계정(Ledger)이 함께 만들어진다.
+ * 회원가입 유스케이스 구현. 트랜잭션 경계가 여기에 있다.
+ *
+ * <p>회원을 저장한 뒤 커밋 전에 원장 서비스(ledger-api)에 회원 예치금 계정을 만든다. 원장이 응답하지 않으면 가입도 롤백된다.
  */
 @Service
 public class JoinMemberUseCaseImpl implements JoinMemberUseCase {
@@ -27,7 +29,7 @@ public class JoinMemberUseCaseImpl implements JoinMemberUseCase {
     @Transactional
     public MemberAppResponse join(JoinMemberAppRequest request) {
         Member member = memberService.join(request.email());
-        ledgerService.ensureMemberAccount(member.getId());
+        ledgerService.registerMemberAccount(member.getId());
         return MemberAppResponse.from(member);
     }
 }

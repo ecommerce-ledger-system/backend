@@ -17,6 +17,12 @@ spring:
 
 # 데모 데이터 API 는 DemoDataControllerTest 에서 검증한다.
 app:
+  # 테스트는 원장 서비스 대신 FakeLedgerApi(@Primary)를 쓴다. 이 주소로는 LedgerApiClientTest 만 (가짜 서버로) 부른다.
+  ledger-api:
+    base-url: http://localhost:18082
+    compensation-retry:
+      enabled: false
+
   demo-data:
     enabled: true
 
