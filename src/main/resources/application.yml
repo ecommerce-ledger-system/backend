@@ -1,14 +1,16 @@
+# 회원·주문 서비스. 외부 요청은 gateway(:8080)를 거쳐 들어온다 (/api/v1/ledger/** 를 뺀 /api/v1/**).
+# 원장은 ledger-api(:8082)가 갖고, 여기서는 app.ledger-api 로 부른다.
 server:
-  port: 8080
+  port: ${PORT:8081}
 
 spring:
   application:
-    name: api-ledger
+    name: backend
 
-  # 파일 기반 H2. 재시작해도 ./data/ledger.mv.db 에 데이터가 남는다.
-  # 매 실행마다 초기화하려면 url 을 jdbc:h2:mem:ledger 로 바꾼다.
+  # 파일 기반 H2. 재시작해도 ./data/backend.mv.db 에 데이터가 남는다.
+  # 매 실행마다 초기화하려면 url 을 jdbc:h2:mem:backend 로 바꾼다.
   datasource:
-    url: jdbc:h2:file:./data/ledger;AUTO_SERVER=TRUE
+    url: jdbc:h2:file:./data/backend;AUTO_SERVER=TRUE
     driver-class-name: org.h2.Driver
     username: sa
     password:
@@ -21,14 +23,14 @@ spring:
       hibernate:
         format_sql: true
 
-  # http://localhost:8080/h2-console 에서 위 url 로 접속해 데이터를 직접 확인할 수 있다.
+  # http://localhost:8081/h2-console 에서 위 url 로 접속해 데이터를 직접 확인할 수 있다.
   h2:
     console:
       enabled: true
       path: /h2-console
 
-# http://localhost:8080/swagger-ui.html 에서 API를 보고 직접 호출해 볼 수 있다.
-# 스펙 원본(JSON)은 http://localhost:8080/v3/api-docs
+# http://localhost:8081/swagger-ui.html 에서 API를 보고 직접 호출해 볼 수 있다 (gateway 를 거치면 http://localhost:8080/swagger-ui.html).
+# 스펙 원본(JSON)은 http://localhost:8081/v3/api-docs
 springdoc:
   api-docs:
     path: /v3/api-docs
@@ -41,6 +43,16 @@ springdoc:
 # 데모 데이터 API (POST·DELETE /api/v1/admin/demo-data). 인증이 없으므로 운영에서는 false 로 둔다.
 # random-seed 가 같으면 같은 시각에 만들었을 때 같은 데이터가 나온다.
 app:
+  # 원장 서비스(ledger-api). gateway 를 거치지 않고 직접 부른다 (/internal/ledger/** 는 gateway 에 없다).
+  ledger-api:
+    base-url: ${LEDGER_API_URL:http://localhost:8082}
+    connect-timeout: PT1S
+    read-timeout: PT5S
+    # 원장 기록 뒤 backend 트랜잭션이 롤백됐는데 보상 역분개를 못 했으면, 이 간격으로 다시 시도한다
+    compensation-retry:
+      enabled: true
+      delay: PT30S
+
   demo-data:
     enabled: true
     random-seed: 20261101

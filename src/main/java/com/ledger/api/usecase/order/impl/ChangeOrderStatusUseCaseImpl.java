@@ -12,8 +12,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 주문 상태 변경 유스케이스 구현. 트랜잭션 경계가 여기에 있다 —
- * 주문 UPDATE, 이력 INSERT, 원장 기록(결제완료·취소·구매확정)이 함께 커밋되거나 함께 롤백된다.
+ * 주문 상태 변경 유스케이스 구현. 트랜잭션 경계가 여기에 있다 — 주문 UPDATE, 이력 INSERT 가 함께 커밋되거나 함께 롤백된다.
+ *
+ * <p>원장 기록(결제완료·취소·구매확정)은 커밋 전에 원장 서비스(ledger-api)에 한 번에 보낸다. 원장이 거절하면 주문 변경도
+ * 롤백되고, 원장 기록 뒤 주문 트랜잭션이 롤백되면 기록된 거래는 보상 역분개된다.
  */
 @Service
 public class ChangeOrderStatusUseCaseImpl implements ChangeOrderStatusUseCase {
@@ -35,7 +37,7 @@ public class ChangeOrderStatusUseCaseImpl implements ChangeOrderStatusUseCase {
                 OrderStatus.from(request.status()),
                 request.reason()
         );
-        OrderLedgerPostings.forStatusChange(change).forEach(ledgerService::post);
+        ledgerService.record(OrderLedgerPostings.forStatusChange(change));
         return OrderAppResponse.from(change.order());
     }
 }

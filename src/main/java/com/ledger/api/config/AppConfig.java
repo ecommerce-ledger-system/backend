@@ -3,10 +3,12 @@ package com.ledger.api.config;
 import com.ledger.api.common.time.OverridableClock;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 import java.time.Clock;
 
 @Configuration
+@EnableScheduling // 원장 보상 역분개 재시도 (LedgerCompensationScheduler)
 public class AppConfig {
 
     /**

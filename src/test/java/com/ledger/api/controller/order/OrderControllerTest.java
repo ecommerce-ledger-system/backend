@@ -1,5 +1,6 @@
 package com.ledger.api.controller.order;
 
+import com.ledger.api.support.FakeLedgerApi;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -11,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -20,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * 컨트롤러 → 유스케이스 → 도메인 서비스 → 영속성 어댑터 → H2 전 구간 통합 테스트.
- * dashboard 가 부르는 네 엔드포인트를 그 요청·응답 모양 그대로 확인한다.
+ * dashboard 가 부르는 네 엔드포인트를 그 요청·응답 모양 그대로 확인한다. 원장은 {@link FakeLedgerApi} 가 대신한다.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -34,6 +36,9 @@ class OrderControllerTest {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private FakeLedgerApi ledger;
+
     private long buyer;
     private long seller;
     private long stranger;
@@ -43,6 +48,7 @@ class OrderControllerTest {
         jdbcTemplate.update("DELETE FROM order_histories");
         jdbcTemplate.update("DELETE FROM orders");
         jdbcTemplate.update("DELETE FROM member");
+        ledger.clear();
         buyer = join("buyer@example.com");
         seller = join("seller@example.com");
         stranger = join("stranger@example.com");
@@ -74,15 +80,9 @@ class OrderControllerTest {
         return Long.parseLong(body.replaceAll(".*\"orderNo\":(\\d+).*", "$1"));
     }
 
-    /** 회원 예치금 충전 (원장 API) */
-    private void charge(long memberId, long amount) throws Exception {
-        mockMvc.perform(post("/api/v1/ledger/transactions")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("""
-                                {"eventType": "DEPOSIT_CHARGED", "eventId": "charge:%d:%d", "referenceId": "member:%d",
-                                 "effectiveAt": "2026-12-13T10:00:00+09:00", "amount": %d, "memberId": %d}
-                                """.formatted(memberId, System.nanoTime(), memberId, amount, memberId)))
-                .andExpect(status().isCreated());
+    /** 회원 예치금 충전 (원장 서비스가 하는 일) */
+    private void charge(long memberId, long amount) {
+        ledger.charge(memberId, amount);
     }
 
     private ResultActions changeStatus(long memberId, long orderNo, String status) throws Exception {
@@ -125,8 +125,8 @@ class OrderControllerTest {
 
         mockMvc.perform(get("/api/v1/admin/orders"))
                 .andExpect(jsonPath("$.totalElements").value(0));
-        mockMvc.perform(get("/api/v1/ledger/accounts/members/{memberId}", buyer))
-                .andExpect(jsonPath("$.balance").value(2999));
+        assertThat(ledger.deposit(buyer)).isEqualTo(2999);
+        assertThat(ledger.events()).isEmpty();
     }
 
     @Test

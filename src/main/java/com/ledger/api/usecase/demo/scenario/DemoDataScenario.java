@@ -1,10 +1,7 @@
 package com.ledger.api.usecase.demo.scenario;
 
 import com.ledger.api.common.time.OverridableClock;
-import com.ledger.api.usecase.ledger.PostLedgerTransactionUseCase;
-import com.ledger.api.usecase.ledger.ReverseLedgerTransactionUseCase;
-import com.ledger.api.usecase.ledger.dto.PostLedgerTransactionAppRequest;
-import com.ledger.api.usecase.ledger.dto.ReverseLedgerTransactionAppRequest;
+import com.ledger.api.ledger.application.port.out.LedgerApiPort;
 import com.ledger.api.usecase.member.JoinMemberUseCase;
 import com.ledger.api.usecase.member.dto.JoinMemberAppRequest;
 import com.ledger.api.usecase.order.ChangeOrderStatusUseCase;
@@ -29,8 +26,10 @@ import java.util.Random;
 /**
  * 데모 데이터 시나리오: 지난달 1일 00:00(한국 시간)부터 {@code now} 까지의 거래를 만든다.
  *
- * <p>API 와 같은 유스케이스를 거치므로 주문 규칙, 주문 이력, 원장 분개가 실제 동작과 같다.
+ * <p>API 와 같은 유스케이스를 거치므로 주문 규칙, 주문 이력, 원장 분개가 실제 동작과 같다. 예치금 충전과 그 역분개는
+ * 원장 서비스(ledger-api)의 공개 API 와 같은 규칙으로 기록한다.
  * 각 사건은 {@link OverridableClock#at} 으로 그 사건의 시각에 실행해, 주문 시각과 원장 effective_at 이 과거 날짜로 남는다.
+ * 원장 기록 시각(recorded_at)도 과거가 되도록 원장 호출에는 X-Clock-Override 헤더로 그 시각을 보낸다.
  * 사건마다 유스케이스가 각자 트랜잭션을 연다. 지금보다 뒤의 사건(아직 오지 않은 배송·구매확정 등)은 만들지 않는다.
  *
  * <p>만드는 것
@@ -50,19 +49,16 @@ public class DemoDataScenario {
 
     private final OverridableClock clock;
     private final JoinMemberUseCase joinMember;
-    private final PostLedgerTransactionUseCase postTransaction;
-    private final ReverseLedgerTransactionUseCase reverseTransaction;
+    private final LedgerApiPort ledgerApi;
     private final CreateOrderUseCase createOrder;
     private final ChangeOrderStatusUseCase changeOrderStatus;
 
     public DemoDataScenario(OverridableClock clock, JoinMemberUseCase joinMember,
-                            PostLedgerTransactionUseCase postTransaction,
-                            ReverseLedgerTransactionUseCase reverseTransaction,
+                            LedgerApiPort ledgerApi,
                             CreateOrderUseCase createOrder, ChangeOrderStatusUseCase changeOrderStatus) {
         this.clock = clock;
         this.joinMember = joinMember;
-        this.postTransaction = postTransaction;
-        this.reverseTransaction = reverseTransaction;
+        this.ledgerApi = ledgerApi;
         this.createOrder = createOrder;
         this.changeOrderStatus = changeOrderStatus;
     }
@@ -171,15 +167,14 @@ public class DemoDataScenario {
             deposits.merge(buyer, -100_000L, Long::sum);    // 되돌릴 돈이라 주문에 쓰지 않는다
             Instant later = clock.instant().plus(Duration.ofHours(2));
             schedule(later, "reverse duplicate charge", () -> {
-                reverseTransaction.reverse(new ReverseLedgerTransactionAppRequest(transactionId, later, "중복 충전 취소"));
+                ledgerApi.reverse(transactionId, later, "중복 충전 취소");
             });
         }
 
         private long charge(long buyer, long amount, String memo) {
             Instant time = clock.instant();
             String eventId = "seed-charge:" + buyer + ":" + time.toEpochMilli();
-            long id = postTransaction.post(new PostLedgerTransactionAppRequest("DEPOSIT_CHARGED", eventId,
-                    "deposit:" + buyer, time, amount, buyer, null, memo)).transaction().transactionId();
+            long id = ledgerApi.chargeDeposit(buyer, eventId, "deposit:" + buyer, time, amount, memo);
             deposits.merge(buyer, amount, Long::sum);
             return id;
         }

@@ -36,6 +36,11 @@ public class OverridableClock extends Clock {
         }
     }
 
+    /** 이 스레드에서 {@link #at} 으로 정해 둔 시각. 없으면 빈 값 (실제 시각을 쓰는 중). */
+    public java.util.Optional<Instant> overridden() {
+        return java.util.Optional.ofNullable(fixed.get());
+    }
+
     @Override
     public Instant instant() {
         Instant instant = fixed.get();

@@ -21,6 +21,9 @@ public enum ErrorCode {
     /** 현재 상태에서 수행할 수 없는 요청. */
     CONFLICT("Conflict"),
 
+    /** 의존하는 서비스(예: 원장 서비스)에 연결할 수 없음. */
+    UNAVAILABLE("Service Unavailable"),
+
     /** 분류되지 않은 내부 오류. */
     INTERNAL_ERROR("Internal Server Error");
 
