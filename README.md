@@ -37,10 +37,10 @@ board ──► gateway :8080 ─┬─ /api/v1/ledger/** ──► ledger-api :
 JDK 21 이상이 필요합니다. 별도의 데이터베이스 설치는 필요 없습니다. 원장을 쓰는 API(가입, 주문)는 ledger-api 가 떠 있어야 합니다.
 
 ```bash
-cd ../ledger-api && ./gradlew bootRun   # :8082
-cd ../backend    && ./gradlew bootRun   # :8081
-cd ../gateway    && ./gradlew bootRun   # :8080 (board·Swagger 는 여기로)
+cd ../infra && make up   # ledger-api :8082, backend :8081, gateway :8080 (board·Swagger 는 :8080 으로). 끄기: make down
 ```
+
+backend 만 따로 띄우려면 `./gradlew bootRun`입니다. 이미 떠 있는 서비스는 `make up`이 건너뛰므로, IDE 에서 backend 를 디버깅하면서 나머지만 `make up`으로 띄울 수도 있습니다.
 
 | 주소 | 내용 |
 |---|---|
